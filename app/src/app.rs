@@ -511,6 +511,7 @@ impl RustleApp {
     fn handle_keys(&mut self, ctx: &egui::Context) {
         let cmd = Modifiers::COMMAND;
         let sc = |m, k| KeyboardShortcut::new(m, k);
+        let wants_kb = ctx.egui_wants_keyboard_input();
 
         let mut acts = Vec::new();
         ctx.input_mut(|i| {
@@ -536,7 +537,7 @@ impl RustleApp {
             if i.consume_shortcut(&sc(cmd, Key::Q)) {
                 acts.push(AppAction::Quit);
             }
-            if !ctx.egui_wants_keyboard_input() {
+            if !wants_kb {
                 if i.consume_shortcut(&sc(cmd, Key::C)) {
                     acts.push(AppAction::CopySelection);
                 }
@@ -547,7 +548,7 @@ impl RustleApp {
         });
 
         // Single-key shortcuts and musical typing only when no text box has focus
-        if !ctx.egui_wants_keyboard_input() {
+        if !wants_kb {
             let no_mods = ctx.input(|i| !i.modifiers.ctrl && !i.modifiers.command && !i.modifiers.alt);
             if no_mods {
                 if ctx.input(|i| i.key_pressed(Key::Space)) {
