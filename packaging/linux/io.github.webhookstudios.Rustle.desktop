@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Rustle
+GenericName=Music Studio
+Comment=Make music with loops, beats and instruments
+Exec=rustle %F
+Icon=io.github.webhookstudios.Rustle
+Terminal=false
+StartupNotify=true
+StartupWMClass=io.github.webhookstudios.Rustle
+Categories=AudioVideo;Audio;Music;
+Keywords=sedge;music;beats;loops;drums;synth;keyboard;sequencer;audio;midi;
+MimeType=application/x-rustle;audio/midi;audio/x-midi;audio/wav;audio/x-wav;audio/mpeg;audio/flac;audio/ogg;

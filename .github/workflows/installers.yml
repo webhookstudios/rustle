@@ -1,0 +1,88 @@
+name: Installers
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Which system to build
+        type: choice
+        default: all
+        options: [all, windows, macos, linux]
+
+concurrency:
+  group: installers-${{ github.ref }}-${{ inputs.only }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    if: github.event_name == 'push' || inputs.only == 'all' || inputs.only == 'windows'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release -p rustle
+      - name: Stage portable folder
+        shell: pwsh
+        run: |
+          $out = "dist\Rustle"
+          New-Item -ItemType Directory -Force "$out\licenses" | Out-Null
+          Copy-Item target\release\rustle.exe $out
+          Copy-Item LICENSE "$out\licenses\Rustle-MIT.txt"
+      - name: Make the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          & $iscc "/DVersion=$version" packaging\windows\rustle.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path dist\Rustle -DestinationPath "dist\Rustle-$version-windows-portable.zip"
+      - name: Verify self-check
+        shell: pwsh
+        run: |
+          .\target\release\rustle.exe --self-check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rustle-windows
+          path: |
+            dist/*-windows-setup.exe
+            dist/*-windows-portable.zip
+
+  macos:
+    if: github.event_name == 'push' || inputs.only == 'all' || inputs.only == 'macos'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: ./packaging/macos/build.sh
+      - name: Verify universal app
+        run: |
+          for arch in arm64 x86_64; do
+            arch -$arch dist/Rustle.app/Contents/MacOS/rustle --self-check
+          done
+          codesign --verify --deep --strict dist/Rustle.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rustle-macos
+          path: dist/*.dmg
+
+  linux:
+    if: github.event_name == 'push' || inputs.only == 'all' || inputs.only == 'linux'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev
+      - run: cargo test --workspace
+      - run: ./build-deb.sh
+      - run: sudo apt-get install -y ./dist/*.deb && rustle --self-check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rustle-linux
+          path: dist/*.deb

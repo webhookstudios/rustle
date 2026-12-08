@@ -1,0 +1,12 @@
+[package]
+name = "rustle-core"
+description = "Core song model, loops, templates, WAV/MIDI/project I/O, and undo history for Rustle."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+dirs.workspace = true
+symphonia.workspace = true
