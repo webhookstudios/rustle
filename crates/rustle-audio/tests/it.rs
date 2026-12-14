@@ -145,6 +145,7 @@ fn automation_reverse_effects_and_sf2_render() {
             playback_rate: 1.0,
             pitch_semitones: 0.0,
             preserve_pitch: true,
+            pitch_correction: 0.0,
         },
     });
     let mut vol_lane = AutomationLane::new(AutomationParam::Volume);
@@ -186,7 +187,19 @@ fn custom_drum_sample_playback_rate_and_midi_parser() {
         parse_midi_message(&[0x80, 64, 40]),
         Some(MidiEvent::NoteOff { pitch: 64 })
     );
-    assert_eq!(parse_midi_message(&[0xB0, 1, 64]), None);
+    assert_eq!(
+        parse_midi_message(&[0xB0, 1, 64]),
+        Some(MidiEvent::ModWheel { value: 64 })
+    );
+    assert_eq!(
+        parse_midi_message(&[0xB0, 64, 127]),
+        Some(MidiEvent::Sustain { down: true })
+    );
+    assert_eq!(
+        parse_midi_message(&[0xE0, 0, 64]),
+        Some(MidiEvent::PitchBend { value: 0 })
+    );
+    assert_eq!(parse_midi_message(&[0xC0, 5, 0]), None);
 
     // 2. Custom drum pad sample plays cleanly in DrumEngine
     let pcm: Vec<f32> = (0..4410 * 2).map(|i| ((i as f32) * 0.08).sin() * 0.7).collect();
@@ -232,6 +245,7 @@ fn custom_drum_sample_playback_rate_and_midi_parser() {
             playback_rate: 2.0,
             pitch_semitones: 0.0,
             preserve_pitch: true,
+            pitch_correction: 0.0,
         },
     });
     song.tracks.push(tr);
@@ -414,4 +428,119 @@ fn loop_audition_renders_drums_and_instrument_and_stops() {
     assert!(renderer.is_auditioning());
     renderer.stop();
     assert!(!renderer.is_auditioning());
+}
+
+#[test]
+fn amp_tuner_pitch_correction_sustain_and_fade_out() {
+    use rustle_audio::fx::TrackDsp;
+    use rustle_audio::pitch_correct::correct_audio_pitch;
+    use rustle_audio::tuner::detect_pitch;
+    use rustle_core::model::{AmpModel, ScaleKind};
+
+    // 1. Chromatic YIN tuner reads 440 Hz (A4, MIDI 69) cleanly
+    let sr = 44_100u32;
+    let sine_440: Vec<f32> = (0..2048)
+        .map(|i| ((i as f32) * std::f32::consts::TAU * 440.0 / sr as f32).sin() * 0.5)
+        .collect();
+    let r = detect_pitch(&sine_440, sr).expect("tuner detects 440Hz");
+    assert_eq!(r.midi_note, 69);
+    assert!(r.cents.abs() < 6.0, "expected <6 cents error, got {}", r.cents);
+
+    // 2. Vocal pitch correction pulls sharp C4 (+45 cents, ~268.5 Hz) back toward C4 (261.63 Hz)
+    let off_freq = 268.5f32;
+    let off_pcm: Vec<f32> = (0..22_050)
+        .flat_map(|i| {
+            let v = ((i as f32) * std::f32::consts::TAU * off_freq / sr as f32).sin() * 0.6;
+            [v, v]
+        })
+        .collect();
+    let raw_asset = AudioAsset::from_stereo("OffKey", sr, off_pcm);
+    let corrected = correct_audio_pitch(&raw_asset, 0, ScaleKind::Major, 1.0);
+    let mid_mono: Vec<f32> = (6000..8048).map(|f| corrected.samples[f * 2]).collect();
+    let cr = detect_pitch(&mid_mono, sr).expect("detect corrected tone");
+    assert!(
+        (cr.freq_hz - 261.63).abs() < 5.0,
+        "expected corrected pitch near 261.63 Hz (C4), got {} Hz",
+        cr.freq_hz
+    );
+
+    // 3. Amp + Pedals + Noise Gate stay finite and gate attenuates quiet floor
+    let mut dsp = TrackDsp::new(sr);
+    let fx_amp = TrackFx {
+        amp_model: AmpModel::BritishCrunch,
+        amp_gain: 0.7,
+        pedal_overdrive: 0.5,
+        pedal_phaser: 0.5,
+        pedal_tremolo: 0.5,
+        noise_gate: 0.0,
+        ..Default::default()
+    };
+    let mut amp_energy = 0.0f32;
+    for i in 0..512 {
+        let s = ((i as f32) * 0.1).sin() * 0.4;
+        let (ol, or) = dsp.process(s, s, &fx_amp, 120.0);
+        assert!(ol.is_finite() && or.is_finite());
+        amp_energy += ol.abs() + or.abs();
+    }
+    assert!(amp_energy > 5.0);
+
+    let mut gate_dsp = TrackDsp::new(sr);
+    let fx_gate = TrackFx {
+        noise_gate: 0.9,
+        ..Default::default()
+    };
+    let mut gated = 0.0f32;
+    for i in 0..1024 {
+        let s = ((i as f32) * 0.1).sin() * 0.004;
+        let (ol, _) = gate_dsp.process(s, s, &fx_gate, 120.0);
+        if i > 800 {
+            gated += ol.abs();
+        }
+    }
+    assert!(gated < 0.15, "expected noise gate to attenuate low noise floor, got {gated}");
+
+    // 4. PolySynth Sustain pedal holds notes after note_off until pedal releases
+    let fx_clean = TrackFx::default();
+    let mut synth = PolySynth::new(sr);
+    synth.set_sustain(true);
+    synth.note_on(60, 110, InstrumentPreset::Organ);
+    for _ in 0..1000 {
+        synth.process_sample(&fx_clean);
+    }
+    synth.note_off(60);
+    let mut sus_peak = 0.0f32;
+    for _ in 0..4000 {
+        let [l, r] = synth.process_sample(&fx_clean);
+        sus_peak = sus_peak.max(l.abs().max(r.abs()));
+    }
+    assert!(sus_peak > 0.05, "expected sustained organ note while pedal held");
+    synth.set_sustain(false);
+    for _ in 0..16_000 {
+        synth.process_sample(&fx_clean);
+    }
+    let [rl, rr] = synth.process_sample(&fx_clean);
+    assert!(rl.abs().max(rr.abs()) < 0.01, "expected release after sustain lifted");
+
+    // 5. Master fade-out silences audio at the tail end of song
+    let mut fade_song = Song {
+        bpm: 120.0,
+        loop_enabled: false,
+        master_fade_out_beats: 4.0,
+        ..Default::default()
+    };
+    let mut inst_tr = Track::new("Organ", TrackKind::Instrument, 0);
+    inst_tr.instrument = InstrumentPreset::Organ;
+    let mut mc = Clip::new_midi_clip("Pad", 0.0, 8.0);
+    mc.content = ClipContent::MidiNotes {
+        pattern_beats: 8.0,
+        notes: vec![MidiNote::new(60, 0.0, 8.0, 110)],
+    };
+    inst_tr.clips.push(mc);
+    fade_song.tracks.push(inst_tr);
+    let pcm = render_offline(&fade_song, ExportRange::WholeSong, 44_100);
+    let at_end = pcm[(44_100 * 4 * 2 - 200)..(44_100 * 4 * 2)]
+        .iter()
+        .map(|s| s.abs())
+        .fold(0.0f32, f32::max);
+    assert!(at_end < 0.04, "expected master fade-out near beat 8 to silence tail, got {at_end}");
 }

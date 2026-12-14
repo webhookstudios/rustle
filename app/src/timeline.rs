@@ -190,6 +190,10 @@ fn draw_track_toolbar(ui: &mut Ui, st: &mut StudioState, p: &Palette) {
         )
         .on_hover_text("Add a Drums, Instrument, or Audio track");
     egui::Popup::menu(&add_btn).show(|ui| {
+        if ui.button(format!("{}  Virtual Drummer", icons::SPARKLE)).clicked() {
+            st.actions.push(AppAction::AddDrummerTrack);
+            ui.close();
+        }
         if ui.button(format!("{}  Drum Kit Track", icons::DISC)).clicked() {
             st.actions.push(AppAction::AddTrack(TrackKind::Drums));
             ui.close();
@@ -277,6 +281,29 @@ fn draw_ruler(ui: &mut Ui, rect: Rect, st: &mut StudioState, p: &Palette) {
         );
         if loop_rect.width() > 2.0 {
             painter.rect_filled(loop_rect, CornerRadius::same(3), p.accent_bg);
+        }
+    }
+
+    if st.song.master_fade_out_beats > 0.01 {
+        let end_b = st.song.content_end_beat();
+        let start_b = (end_b - st.song.master_fade_out_beats).max(0.0);
+        let fx0 = rect.left() + start_b as f32 * px - scroll_x;
+        let fx1 = rect.left() + end_b as f32 * px - scroll_x;
+        if fx1 > rect.left() && fx0 < rect.right() {
+            let tri = vec![
+                Pos2::new(fx0, rect.top() + 10.0),
+                Pos2::new(fx1, rect.bottom()),
+                Pos2::new(fx0, rect.bottom()),
+            ];
+            painter.add(egui::Shape::convex_polygon(
+                tri,
+                kit::mix(p.header_bg, p.accent, 0.22),
+                Stroke::NONE,
+            ));
+            painter.line_segment(
+                [Pos2::new(fx0, rect.top() + 10.0), Pos2::new(fx1, rect.bottom())],
+                Stroke::new(1.2, p.accent),
+            );
         }
     }
 
@@ -1195,8 +1222,8 @@ fn draw_marker_strip(ui: &mut Ui, rect: Rect, st: &mut StudioState, p: &Palette)
         let col = track_color(m.color_index);
         let fill = kit::mix(p.card_bg, col, if p.dark { 0.34 } else { 0.22 });
         let m_resp = ui
-            .interact(pill, ui.scope_id().with(("sec-marker", m.id)), Sense::click())
-            .on_hover_text("Click to jump · Shift+Click to loop section · Right-click to rename");
+            .interact(pill, ui.scope_id().with(("sec-marker", m.id)), Sense::click_and_drag())
+            .on_hover_text("Click to jump · Drag horizontally to reorder · Shift+Click to loop · Right-click for menu");
 
         {
             let painter = ui.painter().with_clip_rect(rect);
@@ -1204,7 +1231,10 @@ fn draw_marker_strip(ui: &mut Ui, rect: Rect, st: &mut StudioState, p: &Palette)
             painter.rect_stroke(
                 pill,
                 CornerRadius::same(6),
-                Stroke::new(1.0, kit::mix(p.line, col, 0.55)),
+                Stroke::new(
+                    if m_resp.dragged() { 2.0 } else { 1.0 },
+                    if m_resp.dragged() { p.accent } else { kit::mix(p.line, col, 0.55) },
+                ),
                 egui::StrokeKind::Inside,
             );
             painter.text(
@@ -1216,7 +1246,24 @@ fn draw_marker_strip(ui: &mut Ui, rect: Rect, st: &mut StudioState, p: &Palette)
             );
         }
 
-        if m_resp.clicked() {
+        if m_resp.drag_stopped() {
+            let dx = m_resp.drag_delta().x;
+            // Use total translation from drag start to swap across sections cleanly.
+            let total_dx = ui
+                .input(|i| i.pointer.interact_pos().zip(i.pointer.press_origin()).map(|(a, b)| a.x - b.x))
+                .unwrap_or(dx);
+            if total_dx <= -42.0 && idx > 0 {
+                st.actions.push(AppAction::MoveSection {
+                    marker_id: m.id,
+                    delta: -1,
+                });
+            } else if total_dx >= 42.0 && idx + 1 < markers.len() {
+                st.actions.push(AppAction::MoveSection {
+                    marker_id: m.id,
+                    delta: 1,
+                });
+            }
+        } else if m_resp.clicked() {
             if ui.input(|i| i.modifiers.shift) {
                 let (s, e) = st.song.section_span(m.beat);
                 st.push_undo("Loop Section");
@@ -1265,7 +1312,41 @@ fn draw_marker_strip(ui: &mut Ui, rect: Rect, st: &mut StudioState, p: &Palette)
                 }
             });
             ui.separator();
-            if ui.button(format!("{}  Delete Section", icons::TRASH)).clicked() {
+            if ui.button(format!("{}  Duplicate Section", icons::COPY)).clicked() {
+                st.actions.push(AppAction::DuplicateSection(m.id));
+                ui.close();
+            }
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(idx > 0, egui::Button::new(format!("{} Move Left", icons::CARET_LEFT)))
+                    .clicked()
+                {
+                    st.actions.push(AppAction::MoveSection {
+                        marker_id: m.id,
+                        delta: -1,
+                    });
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(
+                        idx + 1 < markers.len(),
+                        egui::Button::new(format!("Move Right {}", icons::CARET_RIGHT)),
+                    )
+                    .clicked()
+                {
+                    st.actions.push(AppAction::MoveSection {
+                        marker_id: m.id,
+                        delta: 1,
+                    });
+                    ui.close();
+                }
+            });
+            ui.separator();
+            if ui.button(format!("{}  Delete Section & Contents", icons::TRASH)).clicked() {
+                st.actions.push(AppAction::DeleteSectionAndContent(m.id));
+                ui.close();
+            }
+            if ui.button("Remove Marker Only").clicked() {
                 st.actions.push(AppAction::DeleteSectionMarker(m.id));
                 ui.close();
             }

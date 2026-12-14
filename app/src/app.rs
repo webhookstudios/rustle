@@ -9,6 +9,7 @@ use egui::{Align2, CornerRadius, Key, KeyboardShortcut, Margin, Modifiers, RichT
 use rustle_audio::{
     AudioEngine, ExportFormat, ExportLoudness, export_audio_with_loudness, export_stems,
 };
+use rustle_core::drummer::{DrummerConfig, generate_drummer_clips};
 use rustle_core::io_midi::import_midi_file;
 use rustle_core::io_sf2::load_sf2_file;
 use rustle_core::io_wav::{WavBitDepth, decode_audio_file};
@@ -29,7 +30,7 @@ use crate::inspector;
 use crate::keyboard;
 use crate::loops_panel;
 use crate::mixer;
-use crate::state::{AppAction, Dialog, RecordSession, Screen, StudioState};
+use crate::state::{AppAction, ArpMode, ArpRate, Dialog, RecordSession, Screen, StudioState};
 use crate::timeline;
 
 pub const APP_ID: &str = "io.github.webhookstudios.Rustle";
@@ -63,6 +64,10 @@ pub struct RustleApp {
     ctx: egui::Context,
     shot: Option<(PathBuf, Instant, bool)>,
     active_chords: BTreeMap<u8, Vec<u8>>,
+    arp_notes: Vec<(u8, u8)>,
+    arp_step: usize,
+    arp_last_tick: Instant,
+    arp_sounding: Option<u8>,
 }
 
 impl RustleApp {
@@ -191,6 +196,13 @@ impl RustleApp {
             piano_octave: 4,
             play_velocity: 100,
             held_notes: Default::default(),
+            arp_mode: ArpMode::Off,
+            arp_rate: ArpRate::Eighth,
+            arp_octaves: 1,
+            sustain_pedal: false,
+            pitch_bend: 0.0,
+            mod_wheel: 0.0,
+            tuner_enabled: false,
             input_devices,
             midi_devices,
             selected_midi_device,
@@ -214,6 +226,10 @@ impl RustleApp {
             ctx: cc.egui_ctx.clone(),
             shot,
             active_chords: BTreeMap::new(),
+            arp_notes: Vec::new(),
+            arp_step: 0,
+            arp_last_tick: Instant::now(),
+            arp_sounding: None,
         }
     }
 
@@ -288,7 +304,7 @@ impl RustleApp {
             // Bottom On-Screen Keyboard (if open)
             if self.state.settings.show_keyboard {
                 egui::Panel::bottom("rustle-keyboard")
-                    .exact_size(136.0)
+                    .exact_size(152.0)
                     .frame(
                         egui::Frame::new()
                             .fill(p.header_bg)
@@ -379,6 +395,8 @@ impl RustleApp {
         if self.state.engine.playing
             || self.state.engine.auditioning_loop_id.is_some()
             || self.state.record_session.is_some()
+            || self.state.tuner_enabled
+            || (self.state.arp_mode != ArpMode::Off && !self.arp_notes.is_empty())
         {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
@@ -396,12 +414,26 @@ impl RustleApp {
                         self.state.held_notes.remove(&pitch);
                         self.state.actions.push(AppAction::LiveNoteOff { pitch });
                     }
+                    rustle_audio::MidiEvent::Sustain { down } => {
+                        self.state.actions.push(AppAction::SetSustainPedal(down));
+                    }
+                    rustle_audio::MidiEvent::ModWheel { value } => {
+                        self.state
+                            .actions
+                            .push(AppAction::SetModWheel(value as f32 / 127.0));
+                    }
+                    rustle_audio::MidiEvent::PitchBend { value } => {
+                        self.state
+                            .actions
+                            .push(AppAction::SetPitchBend((value as f32 / 8192.0).clamp(-1.0, 1.0)));
+                    }
                 }
             }
             ctx.request_repaint();
         } else if self.state.selected_midi_device.is_some() {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
+        self.tick_arpeggiator();
 
         // Handle dropped files
         let dropped: Vec<PathBuf> = ctx.input(|i| {
@@ -651,6 +683,9 @@ impl RustleApp {
                     self.state.metronome = !self.state.metronome;
                     acts.push(AppAction::SyncAudio);
                 }
+                if ctx.input(|i| i.key_pressed(Key::Tab)) {
+                    acts.push(AppAction::SetSustainPedal(!self.state.sustain_pedal));
+                }
                 if ctx.input(|i| i.key_pressed(Key::Z)) {
                     self.state.piano_octave = (self.state.piano_octave - 1).max(1);
                 }
@@ -810,6 +845,7 @@ impl RustleApp {
                     if self.state.record_session.is_some() {
                         self.finish_recording();
                     }
+                    self.stop_arpeggiator();
                     self.audio.stop();
                     self.state.held_notes.clear();
                     self.active_chords.clear();
@@ -870,10 +906,37 @@ impl RustleApp {
                     self.state.push_undo("Add Section");
                     let color_idx = self.state.song.markers.len() % 8;
                     self.state.song.add_marker(name, beat, color_idx);
+                    self.refresh_section_following_drummers();
+                    self.audio.sync_song(&self.state.song);
                 }
                 AppAction::DeleteSectionMarker(id) => {
                     self.state.push_undo("Delete Section");
                     self.state.song.remove_marker(id);
+                    self.refresh_section_following_drummers();
+                    self.audio.sync_song(&self.state.song);
+                }
+                AppAction::DuplicateSection(id) => {
+                    self.state.push_undo("Duplicate Section");
+                    if self.state.song.duplicate_section(id).is_some() {
+                        self.refresh_section_following_drummers();
+                        self.audio.sync_song(&self.state.song);
+                        self.toast("Duplicated song section", None);
+                    }
+                }
+                AppAction::MoveSection { marker_id, delta } => {
+                    self.state.push_undo("Reorder Section");
+                    if self.state.song.move_section(marker_id, delta) {
+                        self.refresh_section_following_drummers();
+                        self.audio.sync_song(&self.state.song);
+                    }
+                }
+                AppAction::DeleteSectionAndContent(id) => {
+                    self.state.push_undo("Delete Section & Contents");
+                    if self.state.song.delete_section_and_content(id) {
+                        self.refresh_section_following_drummers();
+                        self.audio.sync_song(&self.state.song);
+                        self.toast("Removed section and its clips", None);
+                    }
                 }
                 AppAction::AddTrack(kind) => {
                     self.state.push_undo("Add Track");
@@ -895,6 +958,44 @@ impl RustleApp {
                     self.state.selected_track_id = Some(tid);
                     self.state.selected_clip_id = cid;
                     self.audio.sync_song(&self.state.song);
+                }
+                AppAction::AddDrummerTrack => {
+                    self.state.push_undo("Add Virtual Drummer");
+                    let idx = self.state.song.tracks.len();
+                    let cfg = DrummerConfig::default();
+                    let mut tr = Track::new("Virtual Drummer", TrackKind::Drums, idx % 8);
+                    tr.drum_kit = cfg.style.default_kit();
+                    tr.clips = generate_drummer_clips(&self.state.song, &cfg);
+                    tr.drummer = Some(cfg);
+                    let tid = tr.id;
+                    let cid = tr.clips.first().map(|c| c.id);
+                    self.state.song.tracks.push(tr);
+                    self.state.selected_track_id = Some(tid);
+                    self.state.selected_clip_id = cid;
+                    self.state.selected_clips.clear();
+                    if let Some(c) = cid {
+                        self.state.selected_clips.insert((tid, c));
+                    }
+                    self.audio.sync_song(&self.state.song);
+                    self.toast("Added adaptive Virtual Drummer track", None);
+                }
+                AppAction::RegenerateDrummer(tid) => {
+                    let song_snap = self.state.song.clone();
+                    if let Some(cfg) = self
+                        .state
+                        .song
+                        .find_track(tid)
+                        .and_then(|t| t.drummer.clone())
+                    {
+                        self.state.push_undo("Update Drummer Groove");
+                        if let Some(tr) = self.state.song.find_track_mut(tid) {
+                            tr.clips = generate_drummer_clips(&song_snap, &cfg);
+                            tr.sort_clips();
+                            let first_cid = tr.clips.first().map(|c| c.id);
+                            self.state.selected_clip_id = first_cid;
+                        }
+                        self.audio.sync_song(&self.state.song);
+                    }
                 }
                 AppAction::DeleteTrack(tid) => {
                     if self.state.song.tracks.len() > 1 {
@@ -1191,6 +1292,24 @@ impl RustleApp {
                     self.state.settings.save(&self.state.settings_path);
                     self.audio.set_input_monitoring(on);
                 }
+                AppAction::SetTunerEnabled(on) => {
+                    self.state.tuner_enabled = on;
+                    self.audio.set_tuner_enabled(on);
+                }
+                AppAction::SetSustainPedal(down) => {
+                    self.state.sustain_pedal = down;
+                    self.audio.set_live_sustain(self.state.selected_track_id, down);
+                }
+                AppAction::SetPitchBend(norm) => {
+                    let v = norm.clamp(-1.0, 1.0);
+                    self.state.pitch_bend = v;
+                    self.audio.set_live_pitch_bend(self.state.selected_track_id, v * 2.0);
+                }
+                AppAction::SetModWheel(amt) => {
+                    let v = amt.clamp(0.0, 1.0);
+                    self.state.mod_wheel = v;
+                    self.audio.set_live_mod_wheel(self.state.selected_track_id, v);
+                }
                 AppAction::SelectMidiDevice(name) => {
                     match self.audio.select_midi_input(name.as_deref()) {
                         Ok(()) => {
@@ -1244,21 +1363,28 @@ impl RustleApp {
                     } else {
                         vec![pitch]
                     };
-                    for &p in &pitches {
-                        self.state.held_notes.insert(p);
-                        self.audio.live_note_on(Some(tid), p, velocity);
-                        if let Some(RecordSession::Midi {
-                            start_beat,
-                            open_notes,
-                            ..
-                        }) = &mut self.state.record_session
-                            && self.state.engine.count_in_beats_left <= 0.0
-                        {
-                            let rel = (self.state.engine.playhead_beat - *start_beat).max(0.0);
-                            open_notes.push((p, rel, velocity));
+                    if self.state.arp_mode != ArpMode::Off {
+                        let was_empty = self.arp_notes.is_empty();
+                        for &p in &pitches {
+                            self.state.held_notes.insert(p);
+                            if !self.arp_notes.iter().any(|&(np, _)| np == p) {
+                                self.arp_notes.push((p, velocity));
+                            }
                         }
+                        self.active_chords.insert(pitch, pitches);
+                        if was_empty && !self.arp_notes.is_empty() {
+                            self.arp_step = 0;
+                            self.arp_last_tick = Instant::now() - Duration::from_secs(5);
+                            self.tick_arpeggiator();
+                        }
+                    } else {
+                        for &p in &pitches {
+                            self.state.held_notes.insert(p);
+                            self.audio.live_note_on(Some(tid), p, velocity);
+                            self.record_live_note_on(p, velocity);
+                        }
+                        self.active_chords.insert(pitch, pitches);
                     }
-                    self.active_chords.insert(pitch, pitches);
                 }
                 AppAction::LiveNoteOff { pitch } => {
                     let Some(tid) = self.state.selected_track_id else {
@@ -1270,35 +1396,14 @@ impl RustleApp {
                         .unwrap_or_else(|| vec![pitch]);
                     for p in pitches {
                         self.state.held_notes.remove(&p);
-                        self.audio.live_note_off(Some(tid), p);
-                        if let Some(RecordSession::Midi {
-                            track_id,
-                            clip_id,
-                            start_beat,
-                            open_notes,
-                        }) = &mut self.state.record_session
-                            && let Some(pos) = open_notes.iter().position(|(np, _, _)| *np == p)
-                        {
-                            let (_, ns, vel) = open_notes.remove(pos);
-                            let cur_rel =
-                                (self.state.engine.playhead_beat - *start_beat).max(ns + 0.125);
-                            let dur = (cur_rel - ns).max(0.125);
-                            let tid = *track_id;
-                            let cid = *clip_id;
-                            if let Some(tr) = self.state.song.find_track_mut(tid)
-                                && let Some(c) = tr.find_clip_mut(cid)
-                            {
-                                c.length_beats = c.length_beats.max(cur_rel + 1.0);
-                                if let ClipContent::MidiNotes {
-                                    pattern_beats,
-                                    notes,
-                                } = &mut c.content
-                                {
-                                    *pattern_beats = (*pattern_beats).max(c.length_beats);
-                                    notes.push(MidiNote::new(p, ns, dur, vel));
-                                }
+                        if self.state.arp_mode != ArpMode::Off {
+                            self.arp_notes.retain(|&(np, _)| np != p);
+                            if self.arp_notes.is_empty() {
+                                self.stop_arpeggiator();
                             }
-                            self.audio.sync_song(&self.state.song);
+                        } else {
+                            self.audio.live_note_off(Some(tid), p);
+                            self.record_live_note_off(p);
                         }
                     }
                 }
@@ -1361,6 +1466,8 @@ impl RustleApp {
     }
 
     fn load_song(&mut self, song: Song, path: Option<PathBuf>) {
+        self.stop_arpeggiator();
+        self.arp_notes.clear();
         self.audio.stop();
         self.state.record_session = None;
         self.state.history.clear();
@@ -1382,6 +1489,135 @@ impl RustleApp {
         self.state.screen = Screen::Editor;
         self.state.has_session = true;
         self.audio.sync_song(&self.state.song);
+    }
+
+    fn refresh_section_following_drummers(&mut self) {
+        let snap = self.state.song.clone();
+        for t in &mut self.state.song.tracks {
+            if let Some(cfg) = &t.drummer
+                && cfg.enabled
+                && cfg.follow_sections
+            {
+                t.clips = generate_drummer_clips(&snap, cfg);
+                t.sort_clips();
+            }
+        }
+    }
+
+    fn record_live_note_on(&mut self, p: u8, velocity: u8) {
+        if let Some(RecordSession::Midi {
+            start_beat,
+            open_notes,
+            ..
+        }) = &mut self.state.record_session
+            && self.state.engine.count_in_beats_left <= 0.0
+        {
+            let rel = (self.state.engine.playhead_beat - *start_beat).max(0.0);
+            open_notes.push((p, rel, velocity));
+        }
+    }
+
+    fn record_live_note_off(&mut self, p: u8) {
+        if let Some(RecordSession::Midi {
+            track_id,
+            clip_id,
+            start_beat,
+            open_notes,
+        }) = &mut self.state.record_session
+            && let Some(pos) = open_notes.iter().position(|(np, _, _)| *np == p)
+        {
+            let (_, ns, vel) = open_notes.remove(pos);
+            let cur_rel = (self.state.engine.playhead_beat - *start_beat).max(ns + 0.125);
+            let dur = (cur_rel - ns).max(0.125);
+            let tid = *track_id;
+            let cid = *clip_id;
+            if let Some(tr) = self.state.song.find_track_mut(tid)
+                && let Some(c) = tr.find_clip_mut(cid)
+            {
+                c.length_beats = c.length_beats.max(cur_rel + 1.0);
+                if let ClipContent::MidiNotes {
+                    pattern_beats,
+                    notes,
+                } = &mut c.content
+                {
+                    *pattern_beats = (*pattern_beats).max(c.length_beats);
+                    notes.push(MidiNote::new(p, ns, dur, vel));
+                }
+            }
+            self.audio.sync_song(&self.state.song);
+        }
+    }
+
+    fn stop_arpeggiator(&mut self) {
+        if let Some(prev) = self.arp_sounding.take() {
+            self.audio.live_note_off(self.state.selected_track_id, prev);
+            self.record_live_note_off(prev);
+        }
+        self.arp_step = 0;
+    }
+
+    fn tick_arpeggiator(&mut self) {
+        if self.state.arp_mode == ArpMode::Off || self.arp_notes.is_empty() {
+            if self.arp_sounding.is_some() {
+                self.stop_arpeggiator();
+            }
+            if self.state.arp_mode == ArpMode::Off {
+                self.arp_notes.clear();
+            }
+            return;
+        }
+        let step_secs = self.state.song.beat_to_secs(self.state.arp_rate.beats());
+        if self.arp_last_tick.elapsed().as_secs_f64() < step_secs {
+            return;
+        }
+        self.arp_last_tick = Instant::now();
+
+        let mut base = self.arp_notes.clone();
+        base.sort_by_key(|&(p, _)| p);
+        let octs = self.state.arp_octaves.clamp(1, 2);
+        let mut seq: Vec<(u8, u8)> = Vec::with_capacity(base.len() * octs as usize * 2);
+        for oct in 0..octs {
+            for &(p, vel) in &base {
+                let np = (p as i32 + oct as i32 * 12).clamp(24, 96) as u8;
+                seq.push((np, vel));
+            }
+        }
+        if seq.is_empty() {
+            return;
+        }
+
+        let next_idx = match self.state.arp_mode {
+            ArpMode::Off => return,
+            ArpMode::Up => self.arp_step % seq.len(),
+            ArpMode::Down => (seq.len() - 1) - (self.arp_step % seq.len()),
+            ArpMode::UpDown => {
+                if seq.len() <= 1 {
+                    0
+                } else {
+                    let span = (seq.len() - 1) * 2;
+                    let m = self.arp_step % span;
+                    if m < seq.len() { m } else { span - m }
+                }
+            }
+            ArpMode::Random => {
+                let mut h = (self.arp_step as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    ^ (seq.len() as u64).wrapping_mul(0x517C_C1B7_2722_0A95);
+                h ^= h >> 30;
+                h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                (h as usize) % seq.len()
+            }
+        };
+        let (next_p, next_vel) = seq[next_idx];
+        self.arp_step = self.arp_step.wrapping_add(1);
+
+        if let Some(prev) = self.arp_sounding.take() {
+            self.audio.live_note_off(self.state.selected_track_id, prev);
+            self.record_live_note_off(prev);
+        }
+        self.audio
+            .live_note_on(self.state.selected_track_id, next_p, next_vel);
+        self.record_live_note_on(next_p, next_vel);
+        self.arp_sounding = Some(next_p);
     }
 
     fn copy_selection(&mut self) {
@@ -1615,6 +1851,7 @@ impl RustleApp {
                             playback_rate: 1.0,
                             pitch_semitones: 0.0,
                             preserve_pitch: true,
+                            pitch_correction: 0.0,
                         },
                     };
                     let cid = clip.id;
@@ -1696,6 +1933,7 @@ impl RustleApp {
                 playback_rate: 1.0,
                 pitch_semitones: 0.0,
                 preserve_pitch: true,
+                pitch_correction: 0.0,
             },
         };
         let cid = clip.id;

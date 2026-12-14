@@ -10,6 +10,7 @@ use rustle_core::model::{AudioAsset, DrumKit, Song};
 
 use crate::midi_in::{MidiEvent, MidiInputManager};
 use crate::render::SongRenderer;
+use crate::tuner::{TunerReading, detect_pitch};
 
 #[derive(Clone, Debug, Default)]
 pub struct EngineSnapshot {
@@ -19,6 +20,7 @@ pub struct EngineSnapshot {
     pub master_peaks: [f32; 2],
     pub track_peaks: BTreeMap<u64, f32>,
     pub mic_peak: f32,
+    pub tuner: Option<TunerReading>,
     pub auditioning_loop_id: Option<String>,
     pub output_error: Option<String>,
     pub input_device_name: Option<String>,
@@ -32,10 +34,12 @@ pub struct RecordedTake {
 struct MicState {
     recording: AtomicBool,
     monitoring: AtomicBool,
+    tuner_enabled: AtomicBool,
     peak: AtomicU32,
     sample_rate: AtomicU32,
     samples: Mutex<Vec<f32>>,
     monitor_ring: Mutex<VecDeque<f32>>,
+    tuner_ring: Mutex<VecDeque<f32>>,
 }
 
 pub struct AudioEngine {
@@ -63,10 +67,12 @@ impl AudioEngine {
         let mic = Arc::new(MicState {
             recording: AtomicBool::new(false),
             monitoring: AtomicBool::new(false),
+            tuner_enabled: AtomicBool::new(false),
             peak: AtomicU32::new(0.0f32.to_bits()),
             sample_rate: AtomicU32::new(44_100),
             samples: Mutex::new(Vec::new()),
             monitor_ring: Mutex::new(VecDeque::with_capacity(4096)),
+            tuner_ring: Mutex::new(VecDeque::with_capacity(2048)),
         });
 
         let mut output_error = None;
@@ -179,6 +185,13 @@ impl AudioEngine {
         }
     }
 
+    pub fn set_tuner_enabled(&self, enabled: bool) {
+        self.mic.tuner_enabled.store(enabled, Ordering::Relaxed);
+        if !enabled && let Ok(mut ring) = self.mic.tuner_ring.lock() {
+            ring.clear();
+        }
+    }
+
     pub fn sync_song(&self, song: &Song) {
         if let Ok(mut r) = self.renderer.lock() {
             r.sync_song(song.clone());
@@ -230,6 +243,24 @@ impl AudioEngine {
     pub fn live_note_off(&self, track_id: Option<u64>, pitch: u8) {
         if let Ok(mut r) = self.renderer.lock() {
             r.live_note_off(track_id, pitch);
+        }
+    }
+
+    pub fn set_live_sustain(&self, track_id: Option<u64>, down: bool) {
+        if let Ok(mut r) = self.renderer.lock() {
+            r.set_live_sustain(track_id, down);
+        }
+    }
+
+    pub fn set_live_pitch_bend(&self, track_id: Option<u64>, semis: f32) {
+        if let Ok(mut r) = self.renderer.lock() {
+            r.set_live_pitch_bend(track_id, semis);
+        }
+    }
+
+    pub fn set_live_mod_wheel(&self, track_id: Option<u64>, amount: f32) {
+        if let Ok(mut r) = self.renderer.lock() {
+            r.set_live_mod_wheel(track_id, amount);
         }
     }
 
@@ -326,8 +357,19 @@ impl AudioEngine {
     }
 
     pub fn snapshot(&self) -> EngineSnapshot {
+        let tuner = if self.mic.tuner_enabled.load(Ordering::Relaxed)
+            && let Ok(ring) = self.mic.tuner_ring.try_lock()
+            && ring.len() >= 1024
+        {
+            let buf: Vec<f32> = ring.iter().copied().collect();
+            let rate = self.mic.sample_rate.load(Ordering::Relaxed);
+            detect_pitch(&buf, rate)
+        } else {
+            None
+        };
         let mut snap = EngineSnapshot {
             mic_peak: f32::from_bits(self.mic.peak.load(Ordering::Relaxed)),
+            tuner,
             auditioning_loop_id: self.audition_id.clone(),
             output_error: self.output_error.clone(),
             input_device_name: self.input_device_name.clone(),
@@ -428,6 +470,17 @@ where
             let mut peak = 0.0f32;
             let rec = mic.recording.load(Ordering::Relaxed);
             let mon = mic.monitoring.load(Ordering::Relaxed);
+            let tuner_on = mic.tuner_enabled.load(Ordering::Relaxed);
+
+            if tuner_on && let Ok(mut ring) = mic.tuner_ring.try_lock() {
+                for f in 0..frames {
+                    let s = <f32 as cpal::FromSample<T>>::from_sample_(data[f * ch]);
+                    if ring.len() >= 2048 {
+                        ring.pop_front();
+                    }
+                    ring.push_back(s);
+                }
+            }
 
             if rec && let Ok(mut buf) = mic.samples.try_lock() {
                 buf.reserve(frames * 2);

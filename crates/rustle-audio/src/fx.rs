@@ -3,7 +3,7 @@
 
 use std::f32::consts::PI;
 
-use rustle_core::model::{DelaySubdiv, TrackFx};
+use rustle_core::model::{AmpModel, DelaySubdiv, TrackFx};
 
 #[derive(Clone, Default)]
 struct Biquad {
@@ -60,6 +60,18 @@ impl Biquad {
         self.a2 = ((a + 1.0) - (a - 1.0) * cos_w - beta) / a0;
     }
 
+    fn set_lowpass(&mut self, sr: f32, freq: f32, q: f32) {
+        let w0 = 2.0 * PI * (freq / sr).clamp(0.001, 0.45);
+        let cos_w = w0.cos();
+        let alpha = w0.sin() / (2.0 * q.max(0.2));
+        let a0 = 1.0 + alpha;
+        self.b0 = ((1.0 - cos_w) * 0.5) / a0;
+        self.b1 = (1.0 - cos_w) / a0;
+        self.b2 = ((1.0 - cos_w) * 0.5) / a0;
+        self.a1 = (-2.0 * cos_w) / a0;
+        self.a2 = (1.0 - alpha) / a0;
+    }
+
     fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
         let yl = self.b0 * l + self.z1_l;
         self.z1_l = self.b1 * l - self.a1 * yl + self.z2_l;
@@ -90,6 +102,15 @@ pub struct TrackDsp {
     tape_lp_l: f32,
     tape_lp_r: f32,
     comp_env: f32,
+    gate_env: f32,
+    gate_gain: f32,
+    cab_lp: Biquad,
+    cab_body: Biquad,
+    last_amp: AmpModel,
+    phaser_phase: f32,
+    phaser_z_l: [f32; 4],
+    phaser_z_r: [f32; 4],
+    trem_phase: f32,
 }
 
 impl TrackDsp {
@@ -114,9 +135,50 @@ impl TrackDsp {
             tape_lp_l: 0.0,
             tape_lp_r: 0.0,
             comp_env: 0.0,
+            gate_env: 0.0,
+            gate_gain: 1.0,
+            cab_lp: Biquad::default(),
+            cab_body: Biquad::default(),
+            last_amp: AmpModel::Off,
+            phaser_phase: 0.0,
+            phaser_z_l: [0.0; 4],
+            phaser_z_r: [0.0; 4],
+            trem_phase: 0.0,
         };
         dsp.update_eq(0.0, 0.0, 0.0);
+        dsp.cab_lp.set_lowpass(sr, 4600.0, 0.75);
+        dsp.cab_body.set_peaking(sr, 180.0, 1.0, 3.0);
         dsp
+    }
+
+    fn update_cab(&mut self, amp: AmpModel) {
+        if amp == self.last_amp {
+            return;
+        }
+        self.last_amp = amp;
+        match amp {
+            AmpModel::Off => {}
+            AmpModel::CleanTwin => {
+                self.cab_body.set_peaking(self.sr, 260.0, 0.9, 2.5);
+                self.cab_lp.set_lowpass(self.sr, 5200.0, 0.72);
+            }
+            AmpModel::WarmTweed => {
+                self.cab_body.set_peaking(self.sr, 420.0, 0.85, 3.8);
+                self.cab_lp.set_lowpass(self.sr, 4200.0, 0.78);
+            }
+            AmpModel::BritishCrunch => {
+                self.cab_body.set_peaking(self.sr, 780.0, 1.0, 4.2);
+                self.cab_lp.set_lowpass(self.sr, 3800.0, 0.82);
+            }
+            AmpModel::HighGain => {
+                self.cab_body.set_peaking(self.sr, 160.0, 1.0, 4.5);
+                self.cab_lp.set_lowpass(self.sr, 3400.0, 0.88);
+            }
+            AmpModel::BassRig => {
+                self.cab_body.set_peaking(self.sr, 110.0, 0.9, 5.0);
+                self.cab_lp.set_lowpass(self.sr, 2400.0, 0.75);
+            }
+        }
     }
 
     fn update_eq(&mut self, low: f32, mid: f32, high: f32) {
@@ -135,6 +197,88 @@ impl TrackDsp {
     }
 
     pub fn process(&mut self, mut l: f32, mut r: f32, fx: &TrackFx, bpm: f32) -> (f32, f32) {
+        // 1. Noise Gate
+        if fx.noise_gate > 0.01 {
+            let level = l.abs().max(r.abs());
+            let atk = 1.0 - (-1.0 / (0.002 * self.sr)).exp();
+            let rel = 1.0 - (-1.0 / (0.065 * self.sr)).exp();
+            let coeff = if level > self.gate_env { atk } else { rel };
+            self.gate_env += (level - self.gate_env) * coeff;
+
+            let thresh = 0.002 + fx.noise_gate.clamp(0.0, 1.0).powi(2) * 0.09;
+            let target_gain = if self.gate_env >= thresh { 1.0 } else { 0.02 };
+            let g_rate = if target_gain > self.gate_gain { 0.08 } else { 0.004 };
+            self.gate_gain += (target_gain - self.gate_gain) * g_rate;
+            l *= self.gate_gain;
+            r *= self.gate_gain;
+        }
+
+        // 2. Overdrive Pedal
+        if fx.pedal_overdrive > 0.01 {
+            let drv = 1.0 + fx.pedal_overdrive.clamp(0.0, 1.0) * 9.0;
+            let asym = |x: f32| {
+                let s = x * drv;
+                if s >= 0.0 {
+                    (s * 1.15).tanh()
+                } else {
+                    (s * 0.85).tanh()
+                }
+            };
+            let norm = (drv * 0.45).max(1.0).sqrt();
+            l = asym(l) / norm;
+            r = asym(r) / norm;
+        }
+
+        // 3. Guitar / Bass Amp + Cabinet Simulator
+        if fx.amp_model != AmpModel::Off {
+            self.update_cab(fx.amp_model);
+            let gain_amt = fx.amp_gain.clamp(0.0, 1.0);
+            let (pre, bias, trim) = match fx.amp_model {
+                AmpModel::Off => (1.0, 0.0, 1.0),
+                AmpModel::CleanTwin => (1.0 + gain_amt * 2.2, 0.02, 0.92),
+                AmpModel::WarmTweed => (1.4 + gain_amt * 4.5, 0.08, 0.82),
+                AmpModel::BritishCrunch => (1.8 + gain_amt * 8.0, 0.12, 0.72),
+                AmpModel::HighGain => (2.6 + gain_amt * 14.0, 0.16, 0.62),
+                AmpModel::BassRig => (1.3 + gain_amt * 3.8, 0.05, 0.88),
+            };
+            l = ((l * pre + bias).tanh() - bias.tanh()) * trim;
+            r = ((r * pre + bias).tanh() - bias.tanh()) * trim;
+            let (bl, br) = self.cab_body.process(l, r);
+            (l, r) = self.cab_lp.process(bl, br);
+        }
+
+        // 4. 4-stage Allpass Phaser
+        if fx.pedal_phaser > 0.01 {
+            self.phaser_phase = (self.phaser_phase + 0.42 / self.sr).fract();
+            let lfo = 0.5 + 0.5 * (self.phaser_phase * std::f32::consts::TAU).sin();
+            let center_hz = 220.0 + lfo * 2180.0;
+            let k = (PI * (center_hz / self.sr).clamp(0.001, 0.45)).tan();
+            let a = (k - 1.0) / (k + 1.0);
+            let mut pl = l;
+            let mut pr = r;
+            for i in 0..4 {
+                let yl = a * pl + self.phaser_z_l[i];
+                self.phaser_z_l[i] = pl - a * yl;
+                pl = yl;
+                let yr = a * pr + self.phaser_z_r[i];
+                self.phaser_z_r[i] = pr - a * yr;
+                pr = yr;
+            }
+            let mix = fx.pedal_phaser.clamp(0.0, 1.0) * 0.55;
+            l = l * (1.0 - mix * 0.4) + pl * mix;
+            r = r * (1.0 - mix * 0.4) + pr * mix;
+        }
+
+        // 5. Tempo-synced Tremolo Pedal (1/8 note rate)
+        if fx.pedal_tremolo > 0.01 {
+            let hz = (bpm.clamp(40.0, 220.0) / 60.0) * 2.0;
+            self.trem_phase = (self.trem_phase + hz / self.sr).fract();
+            let depth = fx.pedal_tremolo.clamp(0.0, 1.0) * 0.72;
+            let mod_gain = 1.0 - depth * (0.5 + 0.5 * (self.trem_phase * std::f32::consts::TAU).sin());
+            l *= mod_gain;
+            r *= mod_gain;
+        }
+
         // Warmth saturation
         if fx.drive > 0.01 {
             let g = 1.0 + fx.drive * 4.5;

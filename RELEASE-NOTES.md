@@ -1,3 +1,11 @@
+# Rustle 1.4.0
+
+- **Virtual Drummer**: adaptive section-aware drummer track (`Pop Studio`, `Indie Rock`, `Lo-Fi Chill`, `Hip-Hop`, `Electronic`, `Pocket Funk`) with an X/Y `Simple ↔ Complex` × `Soft ↔ Loud` groove pad, automatic turnaround fills, and `Follow song sections` dynamics
+- **Amp, Pedalboard & Live Chromatic Tuner**: 5 guitar & bass amp/cabinet models (`Clean Twin`, `Warm Tweed`, `British Crunch`, `Modern Hi-Gain`, `Bass Rig`), Overdrive, 4-stage Phaser, tempo-synced Tremolo, Noise Gate, and a live YIN chromatic pitch tuner in the Sound panel
+- **Vocal Pitch Correction**: key- and scale-locked `Vocal Tune` slider in the Audio Clip editor that snaps sung/monophonic notes smoothly into the current song key across playback and export
+- **Live MIDI Arpeggiator & Expression**: tempo-synced chord arpeggiator (`Up`, `Down`, `Up/Down`, `Random`, `1/8`, `1/16`, `1/8T`, `1–2 Oct`) plus Sustain Pedal (`Tab` or MIDI CC64), Pitch Bend (`±2 st`), and Mod Wheel vibrato/brightness (`CC1`) across software & `.sf2` instruments
+- **Arrangement Sections & Master Fade-Out**: drag section pills horizontally or use the section menu to duplicate, reorder, and ripple-delete song sections together with their clips & automation, plus a smooth `Master Fade Out` (`Off / 1B / 2B / 4B`) in Mixer, Sound, and Ruler
+
 # Rustle 1.3.1
 
 - **Start screen (Home page)**: Rustle now opens to a Sedge Start screen where you can jump into starter song templates, start a blank studio, open files or drop projects/MIDI/audio straight in, browse recent projects, and return to an active studio session anytime from the header Home button

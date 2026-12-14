@@ -92,6 +92,26 @@ impl ScaleKind {
         self.intervals().contains(&rel)
     }
 
+    /// Snap a continuous MIDI pitch to the closest note in this scale and key root.
+    pub fn nearest_pitch(self, root: u8, midi_pitch: f32) -> f32 {
+        let intervals = self.intervals();
+        let root_pc = (root % 12) as i32;
+        let base = midi_pitch.round() as i32;
+        let mut best = midi_pitch;
+        let mut best_dist = f32::INFINITY;
+        for cand in (base - 6)..=(base + 6) {
+            let rel = ((cand - root_pc).rem_euclid(12)) as u8;
+            if intervals.contains(&rel) {
+                let d = (cand as f32 - midi_pitch).abs();
+                if d < best_dist {
+                    best_dist = d;
+                    best = cand as f32;
+                }
+            }
+        }
+        best
+    }
+
     /// Build a diatonic triad or 7th chord inside this scale starting near `base_pitch`.
     pub fn chord_pitches(self, root: u8, base_pitch: u8, seventh: bool) -> Vec<u8> {
         let intervals = self.intervals();
@@ -242,6 +262,39 @@ impl DelaySubdiv {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AmpModel {
+    #[default]
+    Off,
+    CleanTwin,
+    WarmTweed,
+    BritishCrunch,
+    HighGain,
+    BassRig,
+}
+
+impl AmpModel {
+    pub const ALL: [Self; 6] = [
+        Self::Off,
+        Self::CleanTwin,
+        Self::WarmTweed,
+        Self::BritishCrunch,
+        Self::HighGain,
+        Self::BassRig,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Direct / Off",
+            Self::CleanTwin => "Clean Twin",
+            Self::WarmTweed => "Warm Tweed",
+            Self::BritishCrunch => "British Crunch",
+            Self::HighGain => "Modern Hi-Gain",
+            Self::BassRig => "Bass Rig",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TrackFx {
@@ -259,6 +312,12 @@ pub struct TrackFx {
     pub chorus: f32,
     pub compressor: f32,
     pub tape_lofi: f32,
+    pub noise_gate: f32,
+    pub amp_model: AmpModel,
+    pub amp_gain: f32,
+    pub pedal_overdrive: f32,
+    pub pedal_phaser: f32,
+    pub pedal_tremolo: f32,
 }
 
 impl Default for TrackFx {
@@ -278,6 +337,12 @@ impl Default for TrackFx {
             chorus: 0.0,
             compressor: 0.0,
             tape_lofi: 0.0,
+            noise_gate: 0.0,
+            amp_model: AmpModel::Off,
+            amp_gain: 0.35,
+            pedal_overdrive: 0.0,
+            pedal_phaser: 0.0,
+            pedal_tremolo: 0.0,
         }
     }
 }
@@ -475,6 +540,8 @@ pub enum ClipContent {
         pitch_semitones: f32,
         #[serde(default = "default_true")]
         preserve_pitch: bool,
+        #[serde(default)]
+        pitch_correction: f32,
     },
 }
 
@@ -560,6 +627,8 @@ pub struct Track {
     pub soundfont_preset: Option<usize>,
     #[serde(default)]
     pub custom_drum_samples: BTreeMap<usize, u64>,
+    #[serde(default)]
+    pub drummer: Option<crate::drummer::DrummerConfig>,
 }
 
 impl Default for Track {
@@ -598,6 +667,7 @@ impl Track {
             soundfont_zone: None,
             soundfont_preset: None,
             custom_drum_samples: BTreeMap::new(),
+            drummer: None,
         }
     }
 
@@ -619,9 +689,23 @@ impl Track {
 
     pub fn preset_label(&self) -> &'static str {
         match self.kind {
-            TrackKind::Drums => self.drum_kit.label(),
+            TrackKind::Drums => {
+                if let Some(d) = &self.drummer
+                    && d.enabled
+                {
+                    d.style.label()
+                } else {
+                    self.drum_kit.label()
+                }
+            }
             TrackKind::Instrument => self.instrument.label(),
-            TrackKind::Audio => "Audio / Mic",
+            TrackKind::Audio => {
+                if self.fx.amp_model != AmpModel::Off {
+                    self.fx.amp_model.label()
+                } else {
+                    "Audio / Mic"
+                }
+            }
         }
     }
 
@@ -912,6 +996,8 @@ pub struct Song {
     pub master_glue: bool,
     #[serde(default = "default_true")]
     pub master_limiter: bool,
+    #[serde(default)]
+    pub master_fade_out_beats: f64,
     pub tracks: Vec<Track>,
     pub audio_pool: BTreeMap<u64, AudioAsset>,
     #[serde(skip)]
@@ -938,6 +1024,7 @@ impl Default for Song {
             master_reverb: 0.28,
             master_glue: false,
             master_limiter: true,
+            master_fade_out_beats: 0.0,
             tracks: Vec::new(),
             audio_pool: BTreeMap::new(),
             soundfonts: BTreeMap::new(),
@@ -976,6 +1063,20 @@ impl Song {
             }
         }
         max_end
+    }
+
+    pub fn content_end_beat(&self) -> f64 {
+        let mut max_end = 0.0f64;
+        for t in &self.tracks {
+            for c in &t.clips {
+                max_end = max_end.max(c.end_beat());
+            }
+        }
+        if max_end > 0.1 {
+            max_end
+        } else {
+            self.total_beats()
+        }
     }
 
     pub fn has_any_solo(&self) -> bool {
@@ -1063,6 +1164,188 @@ impl Song {
         self.markers.retain(|m| m.id != id);
     }
 
+    pub fn sorted_sections(&self) -> Vec<(u64, f64, f64)> {
+        let mut sorted: Vec<&SectionMarker> = self.markers.iter().collect();
+        sorted.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+        let song_end = self.content_end_beat();
+        let bpb = self.beats_per_bar();
+        sorted
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let end = sorted
+                    .get(i + 1)
+                    .map(|n| n.beat)
+                    .unwrap_or_else(|| song_end.max(m.beat + bpb * 2.0))
+                    .max(m.beat + 1.0);
+                (m.id, m.beat, end)
+            })
+            .collect()
+    }
+
+    pub fn duplicate_section(&mut self, marker_id: u64) -> Option<u64> {
+        let spans = self.sorted_sections();
+        let &(_, s, e) = spans.iter().find(|(id, _, _)| *id == marker_id)?;
+        let len = (e - s).max(1.0);
+        let (orig_name, orig_col) = self
+            .markers
+            .iter()
+            .find(|m| m.id == marker_id)
+            .map(|m| (m.name.clone(), m.color_index))?;
+
+        let eps = 1e-4;
+        for m in &mut self.markers {
+            if m.beat >= e - eps {
+                m.beat += len;
+            }
+        }
+        let dup_marker = SectionMarker::new(format!("{orig_name} (2)"), e, orig_col);
+        let new_marker_id = dup_marker.id;
+        self.markers.push(dup_marker);
+        self.markers.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+
+        for t in &mut self.tracks {
+            let mut clones = Vec::new();
+            for c in &mut t.clips {
+                if c.start_beat >= e - eps {
+                    c.start_beat += len;
+                } else if c.start_beat >= s - eps && c.start_beat < e - eps {
+                    let mut copy = clone_clip_shifted(c, len);
+                    let max_len = (e + len - copy.start_beat).max(0.25);
+                    if copy.length_beats > max_len {
+                        copy.length_beats = max_len;
+                    }
+                    clones.push(copy);
+                }
+            }
+            t.clips.extend(clones);
+            t.sort_clips();
+
+            for lane in &mut t.automation {
+                let mut pt_clones = Vec::new();
+                for pt in &mut lane.points {
+                    if pt.beat >= e - eps {
+                        pt.beat += len;
+                    } else if pt.beat >= s - eps && pt.beat < e - eps {
+                        pt_clones.push(AutomationPoint {
+                            beat: pt.beat + len,
+                            value: pt.value,
+                        });
+                    }
+                }
+                lane.points.extend(pt_clones);
+                lane.points.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+            }
+        }
+
+        Some(new_marker_id)
+    }
+
+    pub fn delete_section_and_content(&mut self, marker_id: u64) -> bool {
+        let spans = self.sorted_sections();
+        let Some(&(_, s, e)) = spans.iter().find(|(id, _, _)| *id == marker_id) else {
+            return false;
+        };
+        let len = (e - s).max(1.0);
+        let eps = 1e-4;
+
+        self.markers
+            .retain(|m| m.id != marker_id && !(m.beat >= s - eps && m.beat < e - eps));
+        for m in &mut self.markers {
+            if m.beat >= e - eps {
+                m.beat = (m.beat - len).max(0.0);
+            }
+        }
+        self.markers.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+
+        for t in &mut self.tracks {
+            t.clips.retain(|c| !(c.start_beat >= s - eps && c.start_beat < e - eps));
+            for c in &mut t.clips {
+                if c.start_beat >= e - eps {
+                    c.start_beat = (c.start_beat - len).max(0.0);
+                }
+            }
+            t.sort_clips();
+
+            for lane in &mut t.automation {
+                lane.points.retain(|p| !(p.beat >= s - eps && p.beat < e - eps));
+                for pt in &mut lane.points {
+                    if pt.beat >= e - eps {
+                        pt.beat = (pt.beat - len).max(0.0);
+                    }
+                }
+                lane.points.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+            }
+        }
+
+        true
+    }
+
+    pub fn move_section(&mut self, marker_id: u64, delta: isize) -> bool {
+        if delta == 0 {
+            return false;
+        }
+        let steps = delta.unsigned_abs();
+        let step = delta.signum();
+        let mut moved_any = false;
+
+        for _ in 0..steps {
+            let spans = self.sorted_sections();
+            let Some(pos) = spans.iter().position(|(id, _, _)| *id == marker_id) else {
+                break;
+            };
+            let target = pos as isize + step;
+            if target < 0 || target as usize >= spans.len() {
+                break;
+            }
+            let (first_idx, second_idx) = if step < 0 {
+                (target as usize, pos)
+            } else {
+                (pos, target as usize)
+            };
+            let (_, s_a, e_a) = spans[first_idx];
+            let (_, s_b, e_b) = spans[second_idx];
+            let len_a = (e_a - s_a).max(1.0);
+            let len_b = (e_b - s_b).max(1.0);
+            let eps = 1e-4;
+
+            for m in &mut self.markers {
+                if m.beat >= s_a - eps && m.beat < e_a - eps {
+                    m.beat += len_b;
+                } else if m.beat >= s_b - eps && m.beat < e_b - eps {
+                    m.beat = (m.beat - len_a).max(0.0);
+                }
+            }
+            self.markers.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+
+            for t in &mut self.tracks {
+                for c in &mut t.clips {
+                    if c.start_beat >= s_a - eps && c.start_beat < e_a - eps {
+                        c.start_beat += len_b;
+                    } else if c.start_beat >= s_b - eps && c.start_beat < e_b - eps {
+                        c.start_beat = (c.start_beat - len_a).max(0.0);
+                    }
+                }
+                t.sort_clips();
+
+                for lane in &mut t.automation {
+                    for pt in &mut lane.points {
+                        if pt.beat >= s_a - eps && pt.beat < e_a - eps {
+                            pt.beat += len_b;
+                        } else if pt.beat >= s_b - eps && pt.beat < e_b - eps {
+                            pt.beat = (pt.beat - len_a).max(0.0);
+                        }
+                    }
+                    lane.points.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+                }
+            }
+
+            moved_any = true;
+        }
+
+        moved_any
+    }
+
     pub fn section_span(&self, beat: f64) -> (f64, f64) {
         let mut sorted: Vec<&SectionMarker> = self.markers.iter().collect();
         sorted.sort_by(|a, b| a.beat.total_cmp(&b.beat));
@@ -1079,4 +1362,16 @@ impl Song {
             (start, start + bpb * 2.0)
         }
     }
+}
+
+fn clone_clip_shifted(orig: &Clip, shift_beats: f64) -> Clip {
+    let mut copy = orig.clone();
+    copy.id = next_id();
+    copy.start_beat = (copy.start_beat + shift_beats).max(0.0);
+    if let ClipContent::MidiNotes { notes, .. } = &mut copy.content {
+        for n in notes {
+            n.id = next_id();
+        }
+    }
+    copy
 }

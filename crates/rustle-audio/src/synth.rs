@@ -22,6 +22,7 @@ enum EnvStage {
 struct Voice {
     active: bool,
     released: bool,
+    sustained: bool,
     stage: EnvStage,
     pitch: u8,
     freq: f32,
@@ -61,6 +62,7 @@ impl Default for Voice {
         Self {
             active: false,
             released: false,
+            sustained: false,
             stage: EnvStage::Idle,
             pitch: 60,
             freq: 261.63,
@@ -113,6 +115,10 @@ pub struct PolySynth {
     sample_rate: f32,
     voices: Vec<Voice>,
     clock: u64,
+    sustain_pedal: bool,
+    pitch_bend_semis: f32,
+    mod_wheel: f32,
+    vib_phase: f32,
 }
 
 impl PolySynth {
@@ -121,7 +127,33 @@ impl PolySynth {
             sample_rate: sample_rate.max(8000) as f32,
             voices: vec![Voice::default(); MAX_VOICES],
             clock: 1,
+            sustain_pedal: false,
+            pitch_bend_semis: 0.0,
+            mod_wheel: 0.0,
+            vib_phase: 0.0,
         }
+    }
+
+    pub fn set_sustain(&mut self, down: bool) {
+        let prev = self.sustain_pedal;
+        self.sustain_pedal = down;
+        if prev && !down {
+            for v in &mut self.voices {
+                if v.active && v.sustained && !v.released {
+                    v.sustained = false;
+                    v.released = true;
+                    v.stage = EnvStage::Release;
+                }
+            }
+        }
+    }
+
+    pub fn set_pitch_bend(&mut self, semis: f32) {
+        self.pitch_bend_semis = semis.clamp(-2.0, 2.0);
+    }
+
+    pub fn set_mod_wheel(&mut self, amount: f32) {
+        self.mod_wheel = amount.clamp(0.0, 1.0);
     }
 
     pub fn set_sample_rate(&mut self, sample_rate: u32) {
@@ -151,6 +183,7 @@ impl PolySynth {
         let v = &mut self.voices[idx];
         v.active = true;
         v.released = false;
+        v.sustained = false;
         v.stage = EnvStage::Attack;
         v.pitch = pitch;
         v.freq = freq;
@@ -192,6 +225,7 @@ impl PolySynth {
         let v = &mut self.voices[idx];
         v.active = true;
         v.released = false;
+        v.sustained = false;
         v.stage = EnvStage::Attack;
         v.pitch = pitch;
         v.freq = freq;
@@ -210,8 +244,12 @@ impl PolySynth {
     pub fn note_off(&mut self, pitch: u8) {
         for v in &mut self.voices {
             if v.active && v.pitch == pitch && !v.released {
-                v.released = true;
-                v.stage = EnvStage::Release;
+                if self.sustain_pedal {
+                    v.sustained = true;
+                } else {
+                    v.released = true;
+                    v.stage = EnvStage::Release;
+                }
             }
         }
     }
@@ -219,6 +257,7 @@ impl PolySynth {
     pub fn all_notes_off(&mut self) {
         for v in &mut self.voices {
             if v.active {
+                v.sustained = false;
                 v.released = true;
                 v.stage = EnvStage::Release;
             }
@@ -226,8 +265,10 @@ impl PolySynth {
     }
 
     pub fn panic(&mut self) {
+        self.sustain_pedal = false;
         for v in &mut self.voices {
             v.active = false;
+            v.sustained = false;
             v.env = 0.0;
             v.stage = EnvStage::Idle;
         }
@@ -237,6 +278,11 @@ impl PolySynth {
         let mut out_l = 0.0f32;
         let mut out_r = 0.0f32;
         let sr = self.sample_rate;
+        self.vib_phase = (self.vib_phase + 5.5 / sr).fract();
+        let total_bend_semis =
+            self.pitch_bend_semis + (self.vib_phase * TAU).sin() * self.mod_wheel * 0.35;
+        let bend_ratio = 2.0f32.powf(total_bend_semis / 12.0);
+        let mod_bright = self.mod_wheel * 0.14;
 
         for v in &mut self.voices {
             if !v.active {
@@ -292,15 +338,15 @@ impl PolySynth {
             }
 
             let (raw_l, raw_r) = if v.sf2_zone.is_some() {
-                sample_sf2_voice(v)
+                sample_sf2_voice(v, bend_ratio)
             } else {
-                let inc = v.freq / sr;
+                let inc = (v.freq * bend_ratio) / sr;
                 synth_osc(v, inc, sr)
             };
 
             let cutoff_hz = (180.0
                 * (58.0f32).powf(
-                    (fx.tone * 0.75 + v.env * 0.25 * v.vel + base_cut).clamp(0.05, 1.0),
+                    (fx.tone * 0.75 + v.env * 0.25 * v.vel + base_cut + mod_bright).clamp(0.05, 1.0),
                 ))
             .min(sr * 0.42);
             let f = 2.0 * (std::f32::consts::PI * cutoff_hz / sr).sin();
@@ -324,7 +370,7 @@ impl PolySynth {
     }
 }
 
-fn sample_sf2_voice(v: &mut Voice) -> (f32, f32) {
+fn sample_sf2_voice(v: &mut Voice, bend_ratio: f32) -> (f32, f32) {
     let Some(zone) = &v.sf2_zone else {
         return (0.0, 0.0);
     };
@@ -343,7 +389,7 @@ fn sample_sf2_voice(v: &mut Voice) -> (f32, f32) {
     let s1 = zone.samples[(idx + 1).min(len - 1)];
     let sample = s0 + (s1 - s0) * frac;
 
-    v.sf2_pos += v.sf2_step;
+    v.sf2_pos += v.sf2_step * bend_ratio as f64;
     if v.sf2_looped && !v.released {
         let ls = zone.loop_start as f64;
         let le = (zone.loop_end as f64).min((len - 1) as f64);

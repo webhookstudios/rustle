@@ -1,17 +1,18 @@
 //! Unified sample-accurate song renderer for both real-time playback and offline export.
 
 use std::collections::BTreeMap;
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
 use rustle_core::loops::LoopItem;
 use rustle_core::model::{
     AudioAsset, AutomationParam, Clip, ClipContent, DrumKit, InstrumentPreset, MAX_DRUM_STEPS,
-    Sf2Preset, Sf2Zone, Song, Track, TrackKind,
+    ScaleKind, Sf2Preset, Sf2Zone, Song, Track, TrackKind,
 };
 
 use crate::drums::DrumEngine;
 use crate::fx::{MasterBusDsp, StereoReverb, TrackDsp};
+use crate::pitch_correct::correct_audio_pitch;
 use crate::stretch::{StretchParams, sample_audio_stretched};
 use crate::synth::{PolySynth, Sf2PlayParams};
 
@@ -82,6 +83,7 @@ pub struct SongRenderer {
     live_drums: DrumEngine,
     audition: Option<LoopAudition>,
     audio_cache: BTreeMap<u64, Arc<AudioAsset>>,
+    pitch_corrected_cache: BTreeMap<(u64, u8, u8, u8), Arc<AudioAsset>>,
     sf2_cache: BTreeMap<u64, Vec<Arc<Sf2Zone>>>,
     sf2_presets: BTreeMap<u64, Vec<Sf2Preset>>,
     reverb: StereoReverb,
@@ -108,6 +110,7 @@ impl SongRenderer {
             live_drums: DrumEngine::new(sr),
             audition: None,
             audio_cache: BTreeMap::new(),
+            pitch_corrected_cache: BTreeMap::new(),
             sf2_cache: BTreeMap::new(),
             sf2_presets: BTreeMap::new(),
             reverb: StereoReverb::new(sr),
@@ -151,6 +154,36 @@ impl SongRenderer {
             .iter()
             .map(|(&id, bank)| (id, bank.presets.clone()))
             .collect();
+
+        // Prepare key-locked vocal pitch-corrected buffers for any AudioClip using pitch_correction.
+        let s_idx = scale_index(song.scale);
+        let mut needed_pc = std::collections::BTreeSet::new();
+        for tr in &song.tracks {
+            for c in &tr.clips {
+                if let ClipContent::AudioClip {
+                    asset_id,
+                    pitch_correction,
+                    ..
+                } = c.content
+                    && pitch_correction > 0.01
+                    && let Some(raw) = song.audio_pool.get(&asset_id)
+                {
+                    let pct = (pitch_correction.clamp(0.0, 1.0) * 100.0).round() as u8;
+                    let key = (asset_id, song.key_root % 12, s_idx, pct);
+                    needed_pc.insert(key);
+                    self.pitch_corrected_cache.entry(key).or_insert_with(|| {
+                        Arc::new(correct_audio_pitch(
+                            raw,
+                            song.key_root,
+                            song.scale,
+                            pitch_correction,
+                        ))
+                    });
+                }
+            }
+        }
+        self.pitch_corrected_cache.retain(|k, _| needed_pc.contains(k));
+
         self.song = song;
     }
 
@@ -296,6 +329,33 @@ impl SongRenderer {
             st.synth.note_off(pitch);
         }
         self.live_synth.note_off(pitch);
+    }
+
+    pub fn set_live_sustain(&mut self, track_id: Option<u64>, down: bool) {
+        if let Some(id) = track_id
+            && let Some(st) = self.track_states.get_mut(&id)
+        {
+            st.synth.set_sustain(down);
+        }
+        self.live_synth.set_sustain(down);
+    }
+
+    pub fn set_live_pitch_bend(&mut self, track_id: Option<u64>, semis: f32) {
+        if let Some(id) = track_id
+            && let Some(st) = self.track_states.get_mut(&id)
+        {
+            st.synth.set_pitch_bend(semis);
+        }
+        self.live_synth.set_pitch_bend(semis);
+    }
+
+    pub fn set_live_mod_wheel(&mut self, track_id: Option<u64>, amount: f32) {
+        if let Some(id) = track_id
+            && let Some(st) = self.track_states.get_mut(&id)
+        {
+            st.synth.set_mod_wheel(amount);
+        }
+        self.live_synth.set_mod_wheel(amount);
     }
 
     pub fn preview_note(&mut self, track_id: Option<u64>, pitch: u8, velocity: u8, duration_secs: f32) {
@@ -491,7 +551,12 @@ impl SongRenderer {
                     }
                     TrackKind::Audio => {
                         if self.playing && self.count_in_beats_left <= 0.0 {
-                            sample_audio_clips(track, &self.song, self.playhead_beat)
+                            sample_audio_clips(
+                                track,
+                                &self.song,
+                                self.playhead_beat,
+                                &self.pitch_corrected_cache,
+                            )
                         } else {
                             (0.0, 0.0)
                         }
@@ -551,8 +616,18 @@ impl SongRenderer {
                 }
             }
 
-            // 7. Master Volume, Bus Glue Compression & Peak Limiter
-            let mv = self.song.master_volume.clamp(0.0, 1.5);
+            // 7. Master Volume, Optional End Fade-Out, Bus Glue Compression & Peak Limiter
+            let mut mv = self.song.master_volume.clamp(0.0, 1.5);
+            if self.playing && self.song.master_fade_out_beats > 0.01 {
+                let end_b = self.song.content_end_beat();
+                let fade_start = (end_b - self.song.master_fade_out_beats).max(0.0);
+                if self.playhead_beat >= fade_start {
+                    let t = ((self.playhead_beat - fade_start) / self.song.master_fade_out_beats)
+                        .clamp(0.0, 1.0);
+                    let fade_gain = 0.5 * (1.0 + (t as f32 * PI).cos());
+                    mv *= fade_gain;
+                }
+            }
             let (out_l, out_r) = self.master_dsp.process(
                 mix_l * mv,
                 mix_r * mv,
@@ -683,8 +758,25 @@ impl SongRenderer {
     }
 }
 
-fn sample_audio_clips(track: &Track, song: &Song, beat: f64) -> (f32, f32) {
+fn scale_index(s: ScaleKind) -> u8 {
+    match s {
+        ScaleKind::Major => 0,
+        ScaleKind::Minor => 1,
+        ScaleKind::PentatonicMajor => 2,
+        ScaleKind::PentatonicMinor => 3,
+        ScaleKind::Dorian => 4,
+        ScaleKind::Mixolydian => 5,
+    }
+}
+
+fn sample_audio_clips(
+    track: &Track,
+    song: &Song,
+    beat: f64,
+    pc_cache: &BTreeMap<(u64, u8, u8, u8), Arc<AudioAsset>>,
+) -> (f32, f32) {
     let spb = song.seconds_per_beat();
+    let s_idx = scale_index(song.scale);
     let mut sum_l = 0.0f32;
     let mut sum_r = 0.0f32;
     for clip in &track.clips {
@@ -701,11 +793,21 @@ fn sample_audio_clips(track: &Track, song: &Song, beat: f64) -> (f32, f32) {
             playback_rate,
             pitch_semitones,
             preserve_pitch,
+            pitch_correction,
         } = clip.content
         else {
             continue;
         };
-        let Some(asset) = song.audio_pool.get(&asset_id) else {
+        let asset_ref: Option<&AudioAsset> = if pitch_correction > 0.01 {
+            let pct = (pitch_correction.clamp(0.0, 1.0) * 100.0).round() as u8;
+            pc_cache
+                .get(&(asset_id, song.key_root % 12, s_idx, pct))
+                .map(|a| a.as_ref())
+                .or_else(|| song.audio_pool.get(&asset_id))
+        } else {
+            song.audio_pool.get(&asset_id)
+        };
+        let Some(asset) = asset_ref else {
             continue;
         };
         if asset.frames() < 2 {

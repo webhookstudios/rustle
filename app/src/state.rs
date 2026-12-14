@@ -26,6 +26,64 @@ pub enum Dialog {
     About,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ArpMode {
+    #[default]
+    Off,
+    Up,
+    Down,
+    UpDown,
+    Random,
+}
+
+impl ArpMode {
+    pub const ALL: [Self; 5] = [Self::Off, Self::Up, Self::Down, Self::UpDown, Self::Random];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Up => "Up",
+            Self::Down => "Down",
+            Self::UpDown => "Up/Dn",
+            Self::Random => "Rand",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ArpRate {
+    #[default]
+    Eighth,
+    Sixteenth,
+    Triplet,
+}
+
+impl ArpRate {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Eighth => "1/8",
+            Self::Sixteenth => "1/16",
+            Self::Triplet => "1/8T",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Eighth => Self::Sixteenth,
+            Self::Sixteenth => Self::Triplet,
+            Self::Triplet => Self::Eighth,
+        }
+    }
+
+    pub fn beats(self) -> f64 {
+        match self {
+            Self::Eighth => 0.5,
+            Self::Sixteenth => 0.25,
+            Self::Triplet => 1.0 / 3.0,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum RecordSession {
     Audio {
@@ -72,7 +130,15 @@ pub enum AppAction {
         name: String,
     },
     DeleteSectionMarker(u64),
+    DuplicateSection(u64),
+    MoveSection {
+        marker_id: u64,
+        delta: isize,
+    },
+    DeleteSectionAndContent(u64),
     AddTrack(TrackKind),
+    AddDrummerTrack,
+    RegenerateDrummer(u64),
     DeleteTrack(u64),
     DuplicateTrack(u64),
     SetTrackInstrument(u64, InstrumentPreset),
@@ -155,8 +221,12 @@ pub enum AppAction {
     },
     SelectInputDevice(Option<String>),
     SetInputMonitoring(bool),
+    SetTunerEnabled(bool),
     SelectMidiDevice(Option<String>),
     RefreshMidiDevices,
+    SetSustainPedal(bool),
+    SetPitchBend(f32),
+    SetModWheel(f32),
     SyncAudio,
     ToggleMixer,
     GoHome,
@@ -204,6 +274,13 @@ pub struct StudioState {
     pub piano_octave: i32,
     pub play_velocity: u8,
     pub held_notes: HashSet<u8>,
+    pub arp_mode: ArpMode,
+    pub arp_rate: ArpRate,
+    pub arp_octaves: u8,
+    pub sustain_pedal: bool,
+    pub pitch_bend: f32,
+    pub mod_wheel: f32,
+    pub tuner_enabled: bool,
 
     pub input_devices: Vec<String>,
     pub midi_devices: Vec<String>,

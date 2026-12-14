@@ -738,6 +738,7 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
         mut playback_rate,
         mut pitch_semitones,
         mut preserve_pitch,
+        mut pitch_correction,
     ) = match st.song.tracks[tr_idx].clips[c_idx].content {
         ClipContent::AudioClip {
             asset_id,
@@ -749,6 +750,7 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
             playback_rate,
             pitch_semitones,
             preserve_pitch,
+            pitch_correction,
         } => (
             asset_id,
             trim_start_secs,
@@ -759,6 +761,7 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
             playback_rate,
             pitch_semitones,
             preserve_pitch,
+            pitch_correction,
         ),
         _ => return,
     };
@@ -895,6 +898,34 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
             preserve_pitch = !preserve_pitch;
             changed = true;
         }
+        let key_tag = format!(
+            "{} {}",
+            rustle_core::model::NOTE_NAMES[st.song.key_root as usize % 12],
+            match st.song.scale {
+                rustle_core::model::ScaleKind::Major => "Maj",
+                rustle_core::model::ScaleKind::Minor => "Min",
+                rustle_core::model::ScaleKind::PentatonicMajor => "Maj5",
+                rustle_core::model::ScaleKind::PentatonicMinor => "Min5",
+                rustle_core::model::ScaleKind::Dorian => "Dor",
+                rustle_core::model::ScaleKind::Mixolydian => "Mix",
+            }
+        );
+        let mut tune_pct = pitch_correction * 100.0;
+        let old_tune = tune_pct;
+        ui.label(RichText::new(format!("Vocal Tune ({key_tag})")).small())
+            .on_hover_text("Snap vocal/melodic pitch cleanly into the song key");
+        if ui
+            .add(
+                egui::Slider::new(&mut tune_pct, 0.0..=100.0)
+                    .suffix("%")
+                    .fixed_decimals(0),
+            )
+            .changed()
+            && (tune_pct - old_tune).abs() > 0.5
+        {
+            pitch_correction = (tune_pct / 100.0).clamp(0.0, 1.0);
+            changed = true;
+        }
         if ui
             .button(format!("{}  Slice to Pads", icons::SQUARES_FOUR))
             .on_hover_text("Chop this audio clip into 8 drum pads on a new Drums track")
@@ -967,6 +998,7 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
                 playback_rate,
                 pitch_semitones,
                 preserve_pitch,
+                pitch_correction,
             };
         }
         st.dirty = true;

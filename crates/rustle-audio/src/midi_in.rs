@@ -11,24 +11,38 @@ use std::sync::{
 pub enum MidiEvent {
     NoteOn { pitch: u8, velocity: u8 },
     NoteOff { pitch: u8 },
+    Sustain { down: bool },
+    ModWheel { value: u8 },
+    PitchBend { value: i16 },
 }
 
-/// Decode a standard 3-byte MIDI Channel Voice message (`NoteOn` / `NoteOff`).
+/// Decode a standard 3-byte MIDI Channel Voice message (`NoteOn` / `NoteOff` / CC64 / CC1 / PitchBend).
 pub fn parse_midi_message(bytes: &[u8]) -> Option<MidiEvent> {
     if bytes.len() < 3 {
         return None;
     }
     let status = bytes[0] & 0xF0;
-    let pitch = bytes[1].min(127);
-    let vel = bytes[2].min(127);
+    let d1 = bytes[1].min(127);
+    let d2 = bytes[2].min(127);
     match status {
-        0x90 if vel > 0 => Some(MidiEvent::NoteOn {
-            pitch: pitch.clamp(24, 96),
-            velocity: vel,
+        0x90 if d2 > 0 => Some(MidiEvent::NoteOn {
+            pitch: d1.clamp(24, 96),
+            velocity: d2,
         }),
         0x90 | 0x80 => Some(MidiEvent::NoteOff {
-            pitch: pitch.clamp(24, 96),
+            pitch: d1.clamp(24, 96),
         }),
+        0xB0 => match d1 {
+            64 => Some(MidiEvent::Sustain { down: d2 >= 64 }),
+            1 => Some(MidiEvent::ModWheel { value: d2 }),
+            _ => None,
+        },
+        0xE0 => {
+            let raw = (((bytes[2] & 0x7F) as u16) << 7) | ((bytes[1] & 0x7F) as u16);
+            Some(MidiEvent::PitchBend {
+                value: raw as i16 - 8192,
+            })
+        }
         _ => None,
     }
 }
@@ -219,6 +233,30 @@ impl MidiInputManager {
                                         if let Some(d) = ev.get_data::<alsa::seq::EvNote>() {
                                             let _ = tx.send(MidiEvent::NoteOff {
                                                 pitch: d.note.clamp(24, 96),
+                                            });
+                                        }
+                                    }
+                                    alsa::seq::EventType::Controller => {
+                                        if let Some(c) = ev.get_data::<alsa::seq::EvCtrl>() {
+                                            match c.param {
+                                                64 => {
+                                                    let _ = tx.send(MidiEvent::Sustain {
+                                                        down: c.value >= 64,
+                                                    });
+                                                }
+                                                1 => {
+                                                    let _ = tx.send(MidiEvent::ModWheel {
+                                                        value: c.value.clamp(0, 127) as u8,
+                                                    });
+                                                }
+                                                _ => {}
+                                            }
+                                        }
+                                    }
+                                    alsa::seq::EventType::Pitchbend => {
+                                        if let Some(c) = ev.get_data::<alsa::seq::EvCtrl>() {
+                                            let _ = tx.send(MidiEvent::PitchBend {
+                                                value: c.value.clamp(-8192, 8191) as i16,
                                             });
                                         }
                                     }

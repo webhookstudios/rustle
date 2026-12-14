@@ -34,6 +34,7 @@ fn project_roundtrip_with_audio_asset() {
             playback_rate: 1.0,
             pitch_semitones: 0.0,
             preserve_pitch: true,
+            pitch_correction: 0.0,
         },
     });
     song.tracks.push(at);
@@ -406,4 +407,82 @@ fn sf2_presets_slice_into_pads_and_master_bus_roundtrip() {
     let _ = std::fs::remove_file(&path);
     assert!(loaded.master_glue);
     assert!(!loaded.master_limiter);
+}
+
+#[test]
+fn virtual_drummer_sections_and_v14_project_roundtrip() {
+    use rustle_core::drummer::{DrummerConfig, DrummerStyle, generate_drummer_clips};
+    use rustle_core::model::AmpModel;
+
+    // 1. Virtual Drummer generates section-aware clips & fills
+    let mut song = Song {
+        bpm: 112.0,
+        master_fade_out_beats: 8.0,
+        ..Default::default()
+    };
+    let m_intro = song.add_marker("Intro", 0.0, 0);
+    let m_chorus = song.add_marker("Chorus", 8.0, 1);
+
+    let mut ch_clip = Clip::new_midi_clip("Chorus Chords", 8.0, 8.0);
+    ch_clip.content = ClipContent::MidiNotes {
+        pattern_beats: 4.0,
+        notes: vec![MidiNote::new(60, 0.0, 1.0, 100)],
+    };
+    let mut keys = Track::new("Keys", TrackKind::Instrument, 0);
+    keys.clips.push(ch_clip);
+    song.tracks.push(keys);
+
+    let cfg = DrummerConfig {
+        enabled: true,
+        style: DrummerStyle::Rock,
+        loudness: 0.8,
+        complexity: 0.65,
+        fills: 0.6,
+        follow_sections: true,
+        seed: 3,
+    };
+    let d_clips = generate_drummer_clips(&song, &cfg);
+    assert!(d_clips.len() >= 3, "expected groove + fills across Intro & Chorus");
+    assert!(d_clips.iter().any(|c| c.name.contains("Fill")));
+
+    // 2. Duplicate, move, and delete sections cleanly move clips & markers together
+    let dup_id = song.duplicate_section(m_chorus).expect("duplicate Chorus");
+    assert_eq!(song.markers.len(), 3);
+    assert_eq!(song.tracks[0].clips.len(), 2);
+    assert!(song.tracks[0].clips.iter().any(|c| (c.start_beat - 16.0).abs() < 1e-4));
+
+    assert!(song.move_section(dup_id, -1));
+    assert!(song.delete_section_and_content(m_intro));
+    assert_eq!(song.markers.len(), 2);
+
+    // 3. v1.4.0 model fields roundtrip through .rustle save/load
+    let mut audio_tr = Track::new("Guitar", TrackKind::Audio, 2);
+    audio_tr.fx.amp_model = AmpModel::BritishCrunch;
+    audio_tr.fx.amp_gain = 0.7;
+    audio_tr.fx.noise_gate = 0.3;
+    audio_tr.fx.pedal_overdrive = 0.4;
+    audio_tr.fx.pedal_phaser = 0.25;
+    audio_tr.fx.pedal_tremolo = 0.2;
+    let mut drm_tr = Track::new("Virtual Drummer", TrackKind::Drums, 1);
+    drm_tr.drummer = Some(cfg.clone());
+    drm_tr.clips = d_clips;
+    song.tracks.push(audio_tr);
+    song.tracks.push(drm_tr);
+
+    let path = std::env::temp_dir().join(format!("rustle-v14-test-{}.rustle", std::process::id()));
+    save_project(&song, &path).expect("save v1.4 project");
+    let loaded = load_project(&path).expect("load v1.4 project");
+    let _ = std::fs::remove_file(&path);
+
+    assert!((loaded.master_fade_out_beats - 8.0).abs() < 1e-4);
+    let g_tr = loaded.tracks.iter().find(|t| t.name == "Guitar").unwrap();
+    assert_eq!(g_tr.fx.amp_model, AmpModel::BritishCrunch);
+    assert!((g_tr.fx.noise_gate - 0.3).abs() < 1e-4);
+    assert!((g_tr.fx.pedal_phaser - 0.25).abs() < 1e-4);
+    let d_tr = loaded.tracks.iter().find(|t| t.drummer.is_some()).unwrap();
+    assert_eq!(d_tr.drummer.as_ref().unwrap().style, DrummerStyle::Rock);
+
+    // Scale nearest pitch check
+    let snapped = ScaleKind::Major.nearest_pitch(0, 61.1);
+    assert!((snapped - 60.0).abs() < 1e-4 || (snapped - 62.0).abs() < 1e-4);
 }

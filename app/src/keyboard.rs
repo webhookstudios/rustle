@@ -4,7 +4,7 @@ use egui::{Align2, Color32, CornerRadius, FontId, Key, Pos2, Rect, RichText, Sen
 use rustle_core::model::note_name;
 use sedge_kit::{self as kit, icons};
 
-use crate::state::{AppAction, StudioState};
+use crate::state::{AppAction, ArpMode, StudioState};
 use crate::theme_ext::toggle_chip;
 
 /// QWERTY key mapping across 1.5 octaves (starting at `piano_octave * 12 + 12`).
@@ -29,10 +29,11 @@ pub const KEY_MAP: &[(Key, i32, &str)] = &[
 
 pub fn draw(ui: &mut Ui, st: &mut StudioState) {
     let p = kit::palette(ui.ctx());
+    ui.spacing_mut().item_spacing.y = 3.0;
     let avail_w = ui.available_width();
-    let row_h = 28.0;
-    let show_keys_hint = avail_w >= 860.0;
-    let chords_lbl = if avail_w < 860.0 { "Chords" } else { "Smart Chords" };
+    let row_h = 26.0;
+    let show_keys_hint = avail_w >= 840.0;
+    let chords_lbl = if avail_w < 840.0 { "Chords" } else { "Smart Chords" };
 
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
@@ -44,7 +45,7 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
                 ui.spacing_mut().item_spacing.x = 5.0;
                 ui.spacing_mut().interact_size.y = 15.0;
                 ui.spacing_mut().slider_rail_height = 4.0;
-                ui.spacing_mut().slider_width = 74.0;
+                ui.spacing_mut().slider_width = 66.0;
                 ui.spacing_mut().button_padding = Vec2::new(5.0, 2.0);
 
                 ui.label(kit::display("Keyboard", 14.5));
@@ -160,7 +161,96 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
         );
     });
 
-    ui.add_space(4.0);
+    // Row 2: Live Arpeggiator + Sustain / Pitch Bend / Mod Wheel Expression
+    ui.allocate_ui_with_layout(
+        Vec2::new(avail_w.max(200.0), 24.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+            ui.spacing_mut().item_spacing.x = 5.0;
+            ui.spacing_mut().interact_size.y = 15.0;
+            ui.spacing_mut().slider_rail_height = 4.0;
+            ui.spacing_mut().slider_width = 58.0;
+            ui.spacing_mut().button_padding = Vec2::new(5.0, 1.0);
+
+            ui.label(RichText::new("Arp").small().color(p.muted));
+            egui::ComboBox::from_id_salt("kb-arp-mode")
+                .width(64.0)
+                .selected_text(st.arp_mode.label())
+                .show_ui(ui, |ui| {
+                    for mode in ArpMode::ALL {
+                        if ui.selectable_label(st.arp_mode == mode, mode.label()).clicked() {
+                            st.arp_mode = mode;
+                        }
+                    }
+                });
+            if st.arp_mode != ArpMode::Off {
+                if ui
+                    .button(st.arp_rate.label())
+                    .on_hover_text("Cycle arpeggiator timing (1/8, 1/16, Triplet)")
+                    .clicked()
+                {
+                    st.arp_rate = st.arp_rate.next();
+                }
+                let oct_lbl = if st.arp_octaves > 1 { "2 Oct" } else { "1 Oct" };
+                if ui
+                    .button(oct_lbl)
+                    .on_hover_text("Toggle 1 or 2 octave arpeggio range")
+                    .clicked()
+                {
+                    st.arp_octaves = if st.arp_octaves > 1 { 1 } else { 2 };
+                }
+            }
+
+            ui.separator();
+            if toggle_chip(
+                ui,
+                icons::ARROW_CLOCKWISE,
+                "Sus",
+                st.sustain_pedal,
+                "Sustain pedal (Tab or MIDI CC64)",
+                &p,
+            )
+            .clicked()
+            {
+                st.actions.push(AppAction::SetSustainPedal(!st.sustain_pedal));
+            }
+
+            ui.separator();
+            ui.label(RichText::new("Bend").small().color(p.muted))
+                .on_hover_text("Drag to pitch bend ±2 semitones (springs back on release)");
+            let mut bend_st = st.pitch_bend * 2.0;
+            let bend_resp = ui.add(
+                egui::DragValue::new(&mut bend_st)
+                    .range(-2.0..=2.0)
+                    .speed(0.06)
+                    .suffix(" st")
+                    .fixed_decimals(1),
+            );
+            if bend_resp.changed() {
+                st.actions.push(AppAction::SetPitchBend((bend_st / 2.0).clamp(-1.0, 1.0)));
+            } else if bend_resp.drag_stopped() {
+                st.actions.push(AppAction::SetPitchBend(0.0));
+            }
+
+            ui.separator();
+            ui.label(RichText::new("Mod").small().color(p.muted))
+                .on_hover_text("Mod wheel vibrato & brightness (MIDI CC1)");
+            let mut mod_pct = st.mod_wheel * 100.0;
+            if ui
+                .add(
+                    egui::Slider::new(&mut mod_pct, 0.0..=100.0)
+                        .show_value(false)
+                        .trailing_fill(true),
+                )
+                .changed()
+            {
+                st.actions.push(AppAction::SetModWheel((mod_pct / 100.0).clamp(0.0, 1.0)));
+            }
+        },
+    );
+
+    ui.add_space(2.0);
     let base_pitch = ((st.piano_octave + 1) * 12).clamp(24, 84) as u8;
     let white_offsets = [0u8, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24, 26, 28];
     let black_slots: &[(usize, u8)] = &[
@@ -178,13 +268,13 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
         (15, 27),
     ];
 
-    let kb_h = 80.0;
+    let kb_h = 68.0;
     let (kb_rect, kb_resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), kb_h), Sense::click_and_drag());
     let painter = ui.painter();
     let white_w = kb_rect.width() / white_offsets.len() as f32;
     let black_w = white_w * 0.62;
-    let black_h = kb_h * 0.60;
+    let black_h = kb_h * 0.56;
 
     let label_for = |offset: u8| -> Option<&'static str> {
         KEY_MAP

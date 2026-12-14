@@ -151,7 +151,7 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
                             ui.add_space(8.0);
 
                             // Vertical fader + live meter side-by-side
-                            let fader_h = (ui.available_height() - 150.0).clamp(100.0, 190.0);
+                            let fader_h = (ui.available_height() - 182.0).clamp(92.0, 178.0);
                             ui.horizontal(|ui| {
                                 ui.add_space(28.0);
                                 let old_v = vol;
@@ -281,7 +281,7 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
                         });
                         ui.add_space(6.0);
 
-                        let fader_h = (ui.available_height() - 150.0).clamp(100.0, 190.0);
+                        let fader_h = (ui.available_height() - 182.0).clamp(92.0, 178.0);
                         let mut mv = st.song.master_volume;
                         ui.horizontal(|ui| {
                             ui.add_space(24.0);
@@ -331,6 +331,21 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
                                     st.actions.push(AppAction::SyncAudio);
                                 }
                             });
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            ui.label(RichText::new("Fade").small().color(p.muted));
+                            let bpb = st.song.beats_per_bar();
+                            for (lbl, bars) in [("Off", 0.0), ("1B", 1.0), ("2B", 2.0), ("4B", 4.0)] {
+                                let target = bars * bpb;
+                                let on = (st.song.master_fade_out_beats - target).abs() < 0.05;
+                                if ui.selectable_label(on, lbl).clicked() {
+                                    st.push_undo("Master Fade-Out");
+                                    st.song.master_fade_out_beats = target;
+                                    st.actions.push(AppAction::SyncAudio);
+                                }
+                            }
                         });
                     });
                 });
