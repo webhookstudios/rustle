@@ -69,28 +69,84 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
             }
             shown += 1;
             let is_aud = st.engine.auditioning_loop_id.as_deref() == Some(item.id);
-            let card = kit::card(ui).inner_margin(Margin::symmetric(10, 8));
-            let card_resp = card.show(ui, |ui| {
+            let card = kit::card(ui).inner_margin(Margin::symmetric(8, 8));
+            card.show(ui, |ui| {
+                let inner_w = ui.available_width();
+                let text_w = (inner_w - 68.0).max(80.0);
                 ui.horizontal(|ui| {
-                    let aud_icon = if is_aud { icons::STOP } else { icons::PLAY };
-                    let aud_tip = if is_aud { "Stop preview" } else { "Preview loop" };
-                    if kit::icon_button_sized(ui, aud_icon, aud_tip, 15.0, true, None).clicked() {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+
+                    // Left Play/Stop preview button (not covered by card drag)
+                    let aud_tip = if is_aud { "Stop preview" } else { "Preview loop sound" };
+                    let (btn_rect, btn_resp) =
+                        ui.allocate_exact_size(Vec2::splat(28.0), egui::Sense::click());
+                    if ui.is_rect_visible(btn_rect) {
+                        let c = btn_rect.center();
+                        let bg = if is_aud {
+                            if btn_resp.hovered() {
+                                kit::mix(p.accent_bg, p.fg, 0.14)
+                            } else {
+                                p.accent_bg
+                            }
+                        } else if btn_resp.hovered() {
+                            p.hover
+                        } else {
+                            kit::mix(p.card_bg, p.fg, if p.dark { 0.08 } else { 0.05 })
+                        };
+                        ui.painter().circle_filled(c, 13.5, bg);
+                        if is_aud {
+                            let sq = egui::Rect::from_center_size(c, Vec2::splat(9.0));
+                            ui.painter().rect_filled(sq, CornerRadius::same(2), p.accent_fg);
+                        } else {
+                            let cx = c.x + 1.2;
+                            let r = 6.2;
+                            let tri = vec![
+                                egui::pos2(cx - r * 0.72, c.y - r * 0.90),
+                                egui::pos2(cx + r * 1.02, c.y),
+                                egui::pos2(cx - r * 0.72, c.y + r * 0.90),
+                            ];
+                            ui.painter()
+                                .add(egui::Shape::convex_polygon(tri, p.fg, Stroke::NONE));
+                        }
+                    }
+                    if btn_resp.on_hover_text(aud_tip).clicked() {
                         st.actions.push(AppAction::ToggleLoopAudition(item.id.to_string()));
                     }
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.label(RichText::new(item.name).strong().size(13.0));
-                        ui.label(
-                            RichText::new(format!(
-                                "{} · {} bars · {} BPM",
-                                item.category.label(),
-                                item.bars,
-                                item.native_bpm
-                            ))
-                            .small()
-                            .color(p.muted),
-                        );
-                    });
+
+                    // Middle text area (draggable onto timeline)
+                    let mid = ui.allocate_ui_with_layout(
+                        Vec2::new(text_w, 32.0),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            ui.add(egui::Label::new(RichText::new(item.name).strong().size(13.0)).truncate());
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!(
+                                        "{} · {} bars · {} BPM",
+                                        item.category.label(),
+                                        item.bars,
+                                        item.native_bpm
+                                    ))
+                                    .small()
+                                    .color(p.muted),
+                                )
+                                .truncate(),
+                            );
+                        },
+                    );
+                    let drag_resp = ui
+                        .interact(
+                            mid.response.rect,
+                            ui.scope_id().with(("loop-drag", item.id)),
+                            egui::Sense::drag(),
+                        )
+                        .on_hover_text("Drag onto any track and bar on the timeline");
+                    if drag_resp.drag_started() {
+                        st.dragging_loop_id = Some(item.id.to_string());
+                    }
+
+                    // Right "+" button
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if kit::icon_button_sized(
                             ui,
@@ -109,16 +165,6 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
                     });
                 });
             });
-            let drag_resp = ui
-                .interact(
-                    card_resp.response.rect,
-                    ui.scope_id().with(("loop-drag", item.id)),
-                    egui::Sense::drag(),
-                )
-                .on_hover_text("Drag onto any track and bar on the timeline");
-            if drag_resp.drag_started() {
-                st.dragging_loop_id = Some(item.id.to_string());
-            }
         }
         if shown == 0 {
             ui.add_space(20.0);

@@ -392,3 +392,26 @@ fn preview_note_decays_and_does_not_stick() {
     let tail_peak = tail.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
     assert!(tail_peak < 0.01, "expected preview note to release cleanly, got {tail_peak}");
 }
+
+#[test]
+fn loop_audition_renders_drums_and_instrument_and_stops() {
+    let mut renderer = SongRenderer::new(44_100, Song::default());
+
+    for id in ["drums-warm-boom", "melody-lead-hook"] {
+        let item = rustle_core::loops::find_by_id(id).expect("loop exists");
+        renderer.start_loop_audition(&item, 120.0, 0, 4.0);
+        assert!(renderer.is_auditioning(), "expected audition active for {id}");
+        let mut buf = vec![0.0f32; 4096];
+        renderer.render_block(&mut buf);
+        let peak = buf.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+        assert!(peak > 0.02, "expected audible audition for {id}, got {peak}");
+        renderer.stop_loop_audition();
+        assert!(!renderer.is_auditioning());
+    }
+
+    let item = rustle_core::loops::find_by_id("drums-trap-roll").expect("trap loop exists");
+    renderer.start_loop_audition(&item, 140.0, 0, 4.0);
+    assert!(renderer.is_auditioning());
+    renderer.stop();
+    assert!(!renderer.is_auditioning());
+}

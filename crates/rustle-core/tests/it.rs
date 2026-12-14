@@ -126,10 +126,32 @@ fn undo_redo_history_and_clip_ops() {
 #[test]
 fn loop_library_transposes_across_keys() {
     let all = loops::library();
-    assert!(all.len() >= 50, "expected >= 50 loops, got {}", all.len());
+    assert_eq!(all.len(), 110, "expected 110 loops, got {}", all.len());
+    assert_eq!(
+        all.iter().filter(|l| l.category == loops::LoopCategory::Drums).count(),
+        30
+    );
+    assert_eq!(
+        all.iter().filter(|l| l.category == loops::LoopCategory::Bass).count(),
+        22
+    );
+    assert_eq!(
+        all.iter().filter(|l| l.category == loops::LoopCategory::Keys).count(),
+        20
+    );
+    assert_eq!(
+        all.iter().filter(|l| l.category == loops::LoopCategory::Melody).count(),
+        20
+    );
+    assert_eq!(
+        all.iter().filter(|l| l.category == loops::LoopCategory::Pads).count(),
+        18
+    );
     let mut ids = std::collections::HashSet::new();
     for item in &all {
         assert!(ids.insert(item.id), "duplicate loop id: {}", item.id);
+        let clip = item.to_clip(0.0, 0, 4.0);
+        assert!(clip.length_beats >= 4.0);
     }
     let item = loops::find_by_id("melody-lead-hook").expect("loop exists");
     let c_clip = item.to_clip(0.0, 0, 4.0);

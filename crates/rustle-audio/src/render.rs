@@ -240,6 +240,7 @@ impl SongRenderer {
         self.count_in_beats_left = 0.0;
         self.playhead_beat = 0.0;
         self.release_timeline_notes();
+        self.audition = None;
         self.preview_offs.clear();
         self.live_synth.all_notes_off();
         for st in self.track_states.values_mut() {

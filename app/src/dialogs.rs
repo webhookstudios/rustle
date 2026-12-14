@@ -38,6 +38,7 @@ pub fn draw(ctx: &egui::Context, st: &mut StudioState, icon: Option<&egui::Textu
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .default_width(width)
         .max_width(width)
         .frame(
             egui::Frame::window(&ctx.global_style())
@@ -46,13 +47,16 @@ pub fn draw(ctx: &egui::Context, st: &mut StudioState, icon: Option<&egui::Textu
                 .corner_radius(CornerRadius::same(14))
                 .inner_margin(Margin::same(18)),
         )
-        .show(ctx, |ui| match dialog {
-            Dialog::Templates => draw_templates(ui, st, &p),
-            Dialog::Export => draw_export(ui, st, &p),
-            Dialog::Shortcuts => draw_shortcuts(ui, &p),
-            Dialog::Guide => draw_guide(ui, st, &p),
-            Dialog::Legal => draw_legal(ui, &p),
-            Dialog::About => draw_about(ui, st, icon, &p),
+        .show(ctx, |ui| {
+            ui.set_min_width((width - 36.0).max(320.0));
+            match dialog {
+                Dialog::Templates => draw_templates(ui, st, &p),
+                Dialog::Export => draw_export(ui, st, &p),
+                Dialog::Shortcuts => draw_shortcuts(ui, &p),
+                Dialog::Guide => draw_guide(ui, st, &p),
+                Dialog::Legal => draw_legal(ui, &p),
+                Dialog::About => draw_about(ui, st, icon, &p),
+            }
         });
 
     if !open {
@@ -65,28 +69,45 @@ fn draw_templates(ui: &mut Ui, st: &mut StudioState, p: &kit::Palette) {
         RichText::new("Pick a starter song or begin with a blank studio.")
             .color(p.muted),
     );
-    ui.add_space(10.0);
+    ui.add_space(12.0);
     for t in TEMPLATES {
-        kit::card(ui).inner_margin(Margin::same(12)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_max_width(370.0);
-                    ui.horizontal(|ui| {
-                        ui.label(kit::display(t.name, 16.0));
-                        kit::badge(ui, &format!("{} BPM", t.bpm));
-                        kit::badge(ui, t.key);
-                    });
-                    ui.label(RichText::new(t.description).small().color(p.muted));
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if kit::suggested_button(ui, "Open").clicked() {
-                        st.actions.push(AppAction::NewTemplate(t.id));
-                        st.actions.push(AppAction::CloseDialog);
-                    }
+        kit::card(ui)
+            .inner_margin(Margin::symmetric(14, 12))
+            .show(ui, |ui| {
+                let btn_w = 78.0;
+                let text_w = (ui.available_width() - btn_w - 16.0).max(240.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(text_w, 0.0),
+                        Layout::top_down(Align::LEFT),
+                        |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.label(kit::display(t.name, 16.0));
+                                kit::badge(ui, &format!("{} BPM", t.bpm));
+                                kit::badge(ui, t.key);
+                            });
+                            ui.add_space(4.0);
+                            ui.add(
+                                egui::Label::new(RichText::new(t.description).small().color(p.muted))
+                                    .wrap(),
+                            );
+                        },
+                    );
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(btn_w, 36.0),
+                        Layout::right_to_left(Align::Center),
+                        |ui| {
+                            if kit::suggested_button(ui, "Open").clicked() {
+                                st.actions.push(AppAction::NewTemplate(t.id));
+                                st.actions.push(AppAction::CloseDialog);
+                            }
+                        },
+                    );
                 });
             });
-        });
-        ui.add_space(6.0);
+        ui.add_space(8.0);
     }
 }
 
