@@ -1,3 +1,10 @@
+# Rustle 1.3.1
+
+- **Start screen (Home page)**: Rustle now opens to a Sedge Start screen where you can jump into starter song templates, start a blank studio, open files or drop projects/MIDI/audio straight in, browse recent projects, and return to an active studio session anytime from the header Home button
+- **110 premade loops & working audio preview**: doubled the built-in loop library in every category (`30` Drums, `22` Bass, `20` Keys, `20` Melody, `18` Pads) and fixed loop card click handling so the Play/Stop button previews loops directly before dragging them in
+- **Piano Roll fixes & note deletion**: fixed stuck sustained notes when clicking notes or piano keys (timed auto-releasing previews + full Stop silence), and added `Delete`/`Clear` toolbar buttons plus right-click, double-click, and `Del`/`Backspace` note removal
+- **UI & Mixer polish**: fixed Mixer vertical channel strips, eliminated overlapping text/buttons across the Top Header bar, Track Headers, Keyboard bar, and `Start a Song` dialog, refined slider handle sizes and panel margins, optically centered a geometric Play/Pause button, and collapsed `Theme & appearance` inside the main menu by default
+
 # Rustle 1.3.0
 
 - **Full SoundFont (`.sf2`) preset picker**: parses `phdr`/`pbag`/`pgen`/`inst`/`ibag`/`igen` banks so large multi-instrument SoundFonts let you search and pick presets by bank/program with true key-range, velocity-range, tuning, and loop mapping

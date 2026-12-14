@@ -24,11 +24,12 @@ use sedge_kit as kit;
 use crate::dialogs;
 use crate::editors;
 use crate::header;
+use crate::home;
 use crate::inspector;
 use crate::keyboard;
 use crate::loops_panel;
 use crate::mixer;
-use crate::state::{AppAction, Dialog, RecordSession, StudioState};
+use crate::state::{AppAction, Dialog, RecordSession, Screen, StudioState};
 use crate::timeline;
 
 pub const APP_ID: &str = "io.github.webhookstudios.Rustle";
@@ -99,13 +100,31 @@ impl RustleApp {
         }
         let selected_midi_device = audio.selected_midi_input();
 
+        let mut initial_screen = Screen::Home;
+        let mut has_session = project_path.is_some();
+        if has_session {
+            initial_screen = Screen::Editor;
+        }
         if let Ok(view) = std::env::var("RUSTLE_SHOT_VIEW") {
             match view.as_str() {
-                "timeline" => settings.show_mixer = false,
-                "mixer" => settings.show_mixer = true,
+                "home" => {
+                    initial_screen = Screen::Home;
+                }
+                "timeline" => {
+                    settings.show_mixer = false;
+                    initial_screen = Screen::Editor;
+                    has_session = true;
+                }
+                "mixer" => {
+                    settings.show_mixer = true;
+                    initial_screen = Screen::Editor;
+                    has_session = true;
+                }
                 "keyboard" => {
                     settings.show_mixer = false;
                     settings.show_keyboard = true;
+                    initial_screen = Screen::Editor;
+                    has_session = true;
                 }
                 _ => {}
             }
@@ -142,6 +161,8 @@ impl RustleApp {
         }
 
         let state = StudioState {
+            screen: initial_screen,
+            has_session,
             song,
             history: Default::default(),
             settings,
@@ -212,90 +233,107 @@ impl RustleApp {
             )
             .show(ui, |ui| header::draw(ui, &mut self.state, self.icon.as_ref()));
 
-        // Left Loop Browser
-        if self.state.settings.show_loops {
-            egui::Panel::left("rustle-loops")
-                .exact_size(264.0)
-                .frame(
-                    egui::Frame::new()
-                        .fill(p.sidebar_bg)
-                        .inner_margin(Margin {
-                            left: 14,
-                            right: 12,
-                            top: 10,
-                            bottom: 10,
-                        })
-                        .stroke(Stroke::new(1.0, p.line)),
-                )
-                .show(ui, |ui| loops_panel::draw(ui, &mut self.state));
-        }
+        if self.state.screen == Screen::Home {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.window_bg))
+                .show(ui, |ui| {
+                    home::draw(ui, &mut self.state, self.icon.as_ref());
+                    if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+                        let r = ui.max_rect().shrink(8.0);
+                        ui.painter().rect_stroke(
+                            r,
+                            CornerRadius::same(14),
+                            Stroke::new(3.0, p.accent),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                });
+        } else {
+            // Left Loop Browser
+            if self.state.settings.show_loops {
+                egui::Panel::left("rustle-loops")
+                    .exact_size(264.0)
+                    .frame(
+                        egui::Frame::new()
+                            .fill(p.sidebar_bg)
+                            .inner_margin(Margin {
+                                left: 14,
+                                right: 12,
+                                top: 10,
+                                bottom: 10,
+                            })
+                            .stroke(Stroke::new(1.0, p.line)),
+                    )
+                    .show(ui, |ui| loops_panel::draw(ui, &mut self.state));
+            }
 
-        // Right Sound & Effects Inspector
-        if self.state.settings.show_inspector {
-            egui::Panel::right("rustle-inspector")
-                .exact_size(280.0)
-                .frame(
-                    egui::Frame::new()
-                        .fill(p.sidebar_bg)
-                        .inner_margin(Margin {
-                            left: 16,
-                            right: 14,
-                            top: 10,
-                            bottom: 10,
-                        })
-                        .stroke(Stroke::new(1.0, p.line)),
-                )
-                .show(ui, |ui| inspector::draw(ui, &mut self.state));
-        }
+            // Right Sound & Effects Inspector
+            if self.state.settings.show_inspector {
+                egui::Panel::right("rustle-inspector")
+                    .exact_size(280.0)
+                    .frame(
+                        egui::Frame::new()
+                            .fill(p.sidebar_bg)
+                            .inner_margin(Margin {
+                                left: 16,
+                                right: 14,
+                                top: 10,
+                                bottom: 10,
+                            })
+                            .stroke(Stroke::new(1.0, p.line)),
+                    )
+                    .show(ui, |ui| inspector::draw(ui, &mut self.state));
+            }
 
-        // Bottom On-Screen Keyboard (if open)
-        if self.state.settings.show_keyboard {
-            egui::Panel::bottom("rustle-keyboard")
-                .exact_size(136.0)
-                .frame(
-                    egui::Frame::new()
-                        .fill(p.header_bg)
-                        .inner_margin(Margin::symmetric(12, 8))
-                        .stroke(Stroke::new(1.0, p.line)),
-                )
-                .show(ui, |ui| keyboard::draw(ui, &mut self.state));
-        }
+            // Bottom On-Screen Keyboard (if open)
+            if self.state.settings.show_keyboard {
+                egui::Panel::bottom("rustle-keyboard")
+                    .exact_size(136.0)
+                    .frame(
+                        egui::Frame::new()
+                            .fill(p.header_bg)
+                            .inner_margin(Margin::symmetric(12, 8))
+                            .stroke(Stroke::new(1.0, p.line)),
+                    )
+                    .show(ui, |ui| keyboard::draw(ui, &mut self.state));
+            }
 
-        // Bottom Clip Editor Drawer (if open and not in Mixer view)
-        if self.state.settings.show_editor && !self.state.settings.show_mixer {
-            egui::Panel::bottom("rustle-editor")
-                .resizable(true)
-                .default_size(256.0)
-                .min_size(170.0)
-                .max_size(380.0)
-                .frame(
-                    egui::Frame::new()
-                        .fill(p.card_bg)
-                        .inner_margin(Margin::symmetric(12, 8))
-                        .stroke(Stroke::new(1.0, p.line)),
-                )
-                .show(ui, |ui| editors::draw(ui, &mut self.state));
-        }
+            // Bottom Clip Editor Drawer (if open and not in Mixer view)
+            if self.state.settings.show_editor && !self.state.settings.show_mixer {
+                egui::Panel::bottom("rustle-editor")
+                    .resizable(true)
+                    .default_size(256.0)
+                    .min_size(170.0)
+                    .max_size(380.0)
+                    .frame(
+                        egui::Frame::new()
+                            .fill(p.card_bg)
+                            .inner_margin(Margin::symmetric(12, 8))
+                            .stroke(Stroke::new(1.0, p.line)),
+                    )
+                    .show(ui, |ui| editors::draw(ui, &mut self.state));
+            }
 
-        // Center Timeline or Mixer Console
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(p.view_bg))
-            .show(ui, |ui| {
-                if self.state.settings.show_mixer {
-                    mixer::draw(ui, &mut self.state);
-                } else {
-                    timeline::draw(ui, &mut self.state);
-                }
-                if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
-                    let r = ui.max_rect().shrink(8.0);
-                    ui.painter().rect_stroke(
-                        r,
-                        CornerRadius::same(14),
-                        Stroke::new(3.0, p.accent),
-                        egui::StrokeKind::Inside,
-                    );
-                }
-            });
+            // Center Timeline or Mixer Console
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.view_bg))
+                .show(ui, |ui| {
+                    if self.state.settings.show_mixer {
+                        mixer::draw(ui, &mut self.state);
+                    } else {
+                        timeline::draw(ui, &mut self.state);
+                    }
+                    if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+                        let r = ui.max_rect().shrink(8.0);
+                        ui.painter().rect_stroke(
+                            r,
+                            CornerRadius::same(14),
+                            Stroke::new(3.0, p.accent),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                });
+        }
 
         if !ctx.input(|i| i.pointer.primary_down()) {
             self.state.dragging_loop_id = None;
@@ -383,6 +421,10 @@ impl RustleApp {
             match msg {
                 BgMsg::OpenedProject(path, res) => match res {
                     Ok(song) => {
+                        self.state.settings.push_recent(&path);
+                        if self.shot.is_none() {
+                            self.state.settings.save(&self.state.settings_path);
+                        }
                         self.load_song(song, Some(path.clone()));
                         self.toast(
                             format!(
@@ -411,7 +453,22 @@ impl RustleApp {
                     Err(e) => self.toast(e, None),
                 },
                 BgMsg::ImportedAudio(target_tid, res) => match res {
-                    Ok(asset) => self.place_imported_audio(target_tid, asset),
+                    Ok(asset) => {
+                        if !self.state.has_session {
+                            self.state.song = Song {
+                                title: asset.name.clone(),
+                                ..Default::default()
+                            };
+                            self.state.project_path = None;
+                            self.state.history.clear();
+                            self.state.selected_clips.clear();
+                            self.state.selected_track_id = None;
+                            self.state.selected_clip_id = None;
+                            self.state.screen = Screen::Editor;
+                            self.state.has_session = true;
+                        }
+                        self.place_imported_audio(target_tid, asset);
+                    }
                     Err(e) => self.toast(e, None),
                 },
                 BgMsg::LoadedDrumSample(tid, voice, res) => match res {
@@ -430,6 +487,14 @@ impl RustleApp {
                 },
                 BgMsg::ImportedMidi(res) => match res {
                     Ok(imp) => {
+                        if !self.state.has_session {
+                            self.state.song = Song::default();
+                            self.state.project_path = None;
+                            self.state.history.clear();
+                            self.state.selected_clips.clear();
+                            self.state.selected_track_id = None;
+                            self.state.selected_clip_id = None;
+                        }
                         self.state.push_undo("Import MIDI");
                         if let Some(b) = imp.bpm {
                             self.state.song.bpm = b;
@@ -445,6 +510,8 @@ impl RustleApp {
                         if let Some(tid) = first_new {
                             self.state.select_track(tid);
                         }
+                        self.state.screen = Screen::Editor;
+                        self.state.has_session = true;
                         self.audio.sync_song(&self.state.song);
                         self.toast("Imported MIDI tracks", None);
                     }
@@ -525,6 +592,7 @@ impl RustleApp {
         let cmd = Modifiers::COMMAND;
         let sc = |m, k| KeyboardShortcut::new(m, k);
         let wants_kb = ctx.egui_wants_keyboard_input();
+        let in_editor = self.state.screen == Screen::Editor;
 
         let mut acts = Vec::new();
         ctx.input_mut(|i| {
@@ -534,23 +602,24 @@ impl RustleApp {
             if i.consume_shortcut(&sc(cmd, Key::O)) {
                 acts.push(AppAction::OpenProjectDialog);
             }
-            if i.consume_shortcut(&sc(cmd, Key::S)) {
+            if in_editor && i.consume_shortcut(&sc(cmd, Key::S)) {
                 acts.push(AppAction::SaveProject);
             }
-            if i.consume_shortcut(&sc(cmd, Key::E)) {
+            if in_editor && i.consume_shortcut(&sc(cmd, Key::E)) {
                 acts.push(AppAction::OpenDialog(Dialog::Export));
             }
-            if i.consume_shortcut(&sc(cmd | Modifiers::SHIFT, Key::Z))
-                || i.consume_shortcut(&sc(cmd, Key::Y))
+            if in_editor
+                && (i.consume_shortcut(&sc(cmd | Modifiers::SHIFT, Key::Z))
+                    || i.consume_shortcut(&sc(cmd, Key::Y)))
             {
                 acts.push(AppAction::Redo);
-            } else if i.consume_shortcut(&sc(cmd, Key::Z)) {
+            } else if in_editor && i.consume_shortcut(&sc(cmd, Key::Z)) {
                 acts.push(AppAction::Undo);
             }
             if i.consume_shortcut(&sc(cmd, Key::Q)) {
                 acts.push(AppAction::Quit);
             }
-            if !wants_kb {
+            if in_editor && !wants_kb {
                 if i.consume_shortcut(&sc(cmd, Key::C)) {
                     acts.push(AppAction::CopySelection);
                 }
@@ -560,8 +629,8 @@ impl RustleApp {
             }
         });
 
-        // Single-key shortcuts and musical typing only when no text box has focus
-        if !wants_kb {
+        // Single-key shortcuts and musical typing only when in the editor and no text box has focus
+        if in_editor && !wants_kb {
             let no_mods = ctx.input(|i| !i.modifiers.ctrl && !i.modifiers.command && !i.modifiers.alt);
             if no_mods {
                 if ctx.input(|i| i.key_pressed(Key::Space)) {
@@ -736,6 +805,18 @@ impl RustleApp {
                 AppAction::ToggleMixer => {
                     self.state.settings.show_mixer = !self.state.settings.show_mixer;
                     self.state.settings.save(&self.state.settings_path);
+                }
+                AppAction::GoHome => {
+                    if self.state.record_session.is_some() {
+                        self.finish_recording();
+                    }
+                    self.audio.stop();
+                    self.state.held_notes.clear();
+                    self.active_chords.clear();
+                    self.state.screen = Screen::Home;
+                }
+                AppAction::ResumeStudio => {
+                    self.state.screen = Screen::Editor;
                 }
                 AppAction::CopySelection => self.copy_selection(),
                 AppAction::PasteAtPlayhead => self.paste_at_playhead(),
@@ -1298,6 +1379,8 @@ impl RustleApp {
         self.state.song = song;
         self.state.project_path = path;
         self.state.dirty = false;
+        self.state.screen = Screen::Editor;
+        self.state.has_session = true;
         self.audio.sync_song(&self.state.song);
     }
 

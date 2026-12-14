@@ -3,20 +3,35 @@
 use egui::{Align, Color32, CornerRadius, DragValue, Key, Layout, Margin, RichText, Stroke, TextEdit, Ui, Vec2};
 use sedge_kit::{self as kit, icons};
 
-use crate::state::{AppAction, Dialog, StudioState};
+use crate::state::{AppAction, Dialog, Screen, StudioState};
 use crate::theme_ext::{cmd_key, draw_stereo_meter, play_pause_button, toggle_chip};
 
 pub fn draw(ui: &mut Ui, st: &mut StudioState, icon: Option<&egui::TextureHandle>) {
+    if st.screen == Screen::Home {
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if let Some(tex) = icon {
+                ui.add(egui::Image::new(tex).fit_to_exact_size(Vec2::splat(24.0)));
+            }
+            ui.label(kit::display("Rustle", 16.0));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let menu_btn = kit::icon_button(ui, icons::LIST, "Main menu");
+                main_menu(&menu_btn, st);
+            });
+        });
+        return;
+    }
+
     let p = kit::palette(ui.ctx());
     let playing = st.engine.playing;
     let recording = st.record_session.is_some();
 
     let avail_w = ui.available_width();
     let row_h = ui.available_height().max(34.0);
-    let show_drawer_labels = avail_w >= 1320.0;
-    let show_clock = avail_w >= 1220.0;
-    let show_count_in_label = avail_w >= 1360.0;
-    let show_extra_file_btns = avail_w >= 1020.0;
+    let show_drawer_labels = avail_w >= 1360.0;
+    let show_clock = avail_w >= 1260.0;
+    let show_count_in_label = avail_w >= 1400.0;
+    let show_extra_file_btns = avail_w >= 1060.0;
     let right_w = if show_drawer_labels { 326.0 } else { 156.0 };
     let left_w = (avail_w - right_w - 6.0).max(200.0);
 
@@ -32,11 +47,14 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState, icon: Option<&egui::TextureHandle
                 ui.spacing_mut().item_spacing.x = 3.0;
                 ui.spacing_mut().slider_width = 58.0;
 
-                // Left: App mark + project title + File & Undo controls
+                // Left: Start screen button + App mark + project title + File & Undo controls
+                if kit::icon_button(ui, icons::HOUSE, "Start screen").clicked() {
+                    st.actions.push(AppAction::GoHome);
+                }
                 if let Some(tex) = icon {
                     ui.add(egui::Image::new(tex).fit_to_exact_size(Vec2::splat(24.0)));
                 }
-                let title_max_w = if avail_w >= 1240.0 { 126.0 } else { 96.0 };
+                let title_max_w = if avail_w >= 1280.0 { 116.0 } else { 90.0 };
                 if let Some(mut buf) = st.renaming_song.take() {
                     let te = ui.add(
                         TextEdit::singleline(&mut buf)
@@ -451,34 +469,36 @@ fn main_menu(button: &egui::Response, st: &mut StudioState) {
             st.actions.push(AppAction::OpenProjectDialog);
             ui.close();
         }
-        if ui
-            .button(format!("{}  Save Project", icons::FLOPPY_DISK))
-            .clicked()
-        {
-            st.actions.push(AppAction::SaveProject);
-            ui.close();
-        }
-        if ui
-            .button(format!("{}  Save As…", icons::FLOPPY_DISK_BACK))
-            .clicked()
-        {
-            st.actions.push(AppAction::SaveProjectAs);
-            ui.close();
-        }
-        if ui
-            .button(format!("{}  Export WAV / MP3 / MIDI…", icons::EXPORT))
-            .clicked()
-        {
-            st.actions.push(AppAction::OpenDialog(Dialog::Export));
-            ui.close();
-        }
-        ui.separator();
-        if ui
-            .button(format!("{}  Import Audio File…", icons::MUSIC_NOTES_PLUS))
-            .clicked()
-        {
-            st.actions.push(AppAction::ImportAudioFile(None));
-            ui.close();
+        if st.screen == Screen::Editor {
+            if ui
+                .button(format!("{}  Save Project", icons::FLOPPY_DISK))
+                .clicked()
+            {
+                st.actions.push(AppAction::SaveProject);
+                ui.close();
+            }
+            if ui
+                .button(format!("{}  Save As…", icons::FLOPPY_DISK_BACK))
+                .clicked()
+            {
+                st.actions.push(AppAction::SaveProjectAs);
+                ui.close();
+            }
+            if ui
+                .button(format!("{}  Export WAV / MP3 / MIDI…", icons::EXPORT))
+                .clicked()
+            {
+                st.actions.push(AppAction::OpenDialog(Dialog::Export));
+                ui.close();
+            }
+            ui.separator();
+            if ui
+                .button(format!("{}  Import Audio File…", icons::MUSIC_NOTES_PLUS))
+                .clicked()
+            {
+                st.actions.push(AppAction::ImportAudioFile(None));
+                ui.close();
+            }
         }
         if !st.settings.recent_files.is_empty() {
             ui.separator();

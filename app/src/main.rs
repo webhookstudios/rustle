@@ -6,6 +6,7 @@ mod app;
 mod dialogs;
 mod editors;
 mod header;
+mod home;
 mod inspector;
 mod keyboard;
 mod loops_panel;

@@ -11,6 +11,12 @@ use rustle_core::project::Settings;
 use rustle_core::templates::TemplateId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Home,
+    Editor,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dialog {
     Templates,
     Export,
@@ -153,6 +159,8 @@ pub enum AppAction {
     RefreshMidiDevices,
     SyncAudio,
     ToggleMixer,
+    GoHome,
+    ResumeStudio,
     OpenDialog(Dialog),
     CloseDialog,
     OpenUrl(String),
@@ -161,6 +169,8 @@ pub enum AppAction {
 }
 
 pub struct StudioState {
+    pub screen: Screen,
+    pub has_session: bool,
     pub song: Song,
     pub history: History<Song>,
     pub settings: Settings,
