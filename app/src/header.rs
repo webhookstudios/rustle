@@ -419,17 +419,23 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState, icon: Option<&egui::TextureHandle
 }
 
 fn main_menu(button: &egui::Response, st: &mut StudioState) {
-    egui::Popup::menu(button).show(|ui| {
-        if kit::theme_picker(
-            ui,
-            &mut st.settings.theme,
-            &mut st.settings.scheme,
-            &mut st.settings.accent,
-        )
-        .changed
-        {
-            st.settings.save(&st.settings_path);
-        }
+    egui::Popup::menu(button)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            egui::CollapsingHeader::new(format!("{}  Theme & appearance", icons::PALETTE))
+                .default_open(false)
+                .show(ui, |ui| {
+                    if kit::theme_picker(
+                        ui,
+                        &mut st.settings.theme,
+                        &mut st.settings.scheme,
+                        &mut st.settings.accent,
+                    )
+                    .changed
+                    {
+                        st.settings.save(&st.settings_path);
+                    }
+                });
         ui.separator();
         if ui
             .button(format!("{}  New from Template…", icons::FILE_PLUS))
@@ -507,6 +513,7 @@ fn main_menu(button: &egui::Response, st: &mut StudioState) {
             ui.separator();
             if ui.button(format!("{}  Quit", icons::SIGN_OUT)).clicked() {
                 st.actions.push(AppAction::Quit);
+                ui.close();
             }
         }
     });
