@@ -804,22 +804,33 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
     ui.add_space(6.0);
     let mut changed = false;
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
+        ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+        ui.spacing_mut().interact_size.y = 15.0;
+        ui.spacing_mut().slider_rail_height = 4.0;
+        ui.spacing_mut().slider_width = 76.0;
+        ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
         let old_g = gain;
-        ui.label("Gain");
-        if ui.add(egui::Slider::new(&mut gain, 0.0..=2.0).fixed_decimals(2)).changed()
+        ui.label(RichText::new("Gain").small());
+        if ui
+            .add(
+                egui::Slider::new(&mut gain, 0.0..=2.0)
+                    .fixed_decimals(2)
+                    .trailing_fill(true),
+            )
+            .changed()
             && (gain - old_g).abs() > 0.005
         {
             changed = true;
         }
 
         let old_t = trim_start;
-        ui.label("Trim Start");
+        ui.label(RichText::new("Trim Start").small());
         if ui
             .add(
                 egui::Slider::new(&mut trim_start, 0.0..=dur_secs.max(0.1))
                     .suffix(" s")
-                    .fixed_decimals(2),
+                    .fixed_decimals(2)
+                    .trailing_fill(true),
             )
             .changed()
             && (trim_start - old_t).abs() > 0.005
@@ -828,9 +839,14 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
         }
 
         let old_fi = fade_in;
-        ui.label("Fade In");
+        ui.label(RichText::new("Fade In").small());
         if ui
-            .add(egui::Slider::new(&mut fade_in, 0.0..=4.0).suffix(" s").fixed_decimals(2))
+            .add(
+                egui::Slider::new(&mut fade_in, 0.0..=4.0)
+                    .suffix(" s")
+                    .fixed_decimals(2)
+                    .trailing_fill(true),
+            )
             .changed()
             && (fade_in - old_fi).abs() > 0.005
         {
@@ -838,9 +854,14 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
         }
 
         let old_fo = fade_out;
-        ui.label("Fade Out");
+        ui.label(RichText::new("Fade Out").small());
         if ui
-            .add(egui::Slider::new(&mut fade_out, 0.0..=4.0).suffix(" s").fixed_decimals(2))
+            .add(
+                egui::Slider::new(&mut fade_out, 0.0..=4.0)
+                    .suffix(" s")
+                    .fixed_decimals(2)
+                    .trailing_fill(true),
+            )
             .changed()
             && (fade_out - old_fo).abs() > 0.005
         {
@@ -848,12 +869,13 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
         }
 
         let old_rate = playback_rate;
-        ui.label("Speed");
+        ui.label(RichText::new("Speed").small());
         if ui
             .add(
                 egui::Slider::new(&mut playback_rate, 0.5..=2.0)
                     .suffix("x")
-                    .fixed_decimals(2),
+                    .fixed_decimals(2)
+                    .trailing_fill(true),
             )
             .changed()
             && (playback_rate - old_rate).abs() > 0.005
@@ -872,13 +894,14 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
         }
 
         let old_pitch = pitch_semitones;
-        ui.label("Pitch");
+        ui.label(RichText::new("Pitch").small());
         if ui
             .add(
                 egui::Slider::new(&mut pitch_semitones, -12.0..=12.0)
                     .step_by(0.5)
                     .suffix(" st")
-                    .fixed_decimals(1),
+                    .fixed_decimals(1)
+                    .trailing_fill(true),
             )
             .changed()
             && (pitch_semitones - old_pitch).abs() > 0.05
@@ -918,7 +941,8 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
             .add(
                 egui::Slider::new(&mut tune_pct, 0.0..=100.0)
                     .suffix("%")
-                    .fixed_decimals(0),
+                    .fixed_decimals(0)
+                    .trailing_fill(true),
             )
             .changed()
             && (tune_pct - old_tune).abs() > 0.5

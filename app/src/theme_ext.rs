@@ -194,6 +194,7 @@ pub fn toggle_chip(ui: &mut Ui, icon: &str, label: &str, on: bool, tip: &str, p:
         ui.spacing_mut().interact_size.y = 26.0;
         let min_w = if label.is_empty() { 26.0 } else { 0.0 };
         let b = egui::Button::new(RichText::new(text).size(12.5).color(text_col))
+            .wrap_mode(egui::TextWrapMode::Extend)
             .fill(fill)
             .stroke(stroke)
             .corner_radius(CornerRadius::same(8))

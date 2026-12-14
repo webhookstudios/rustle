@@ -543,4 +543,15 @@ fn amp_tuner_pitch_correction_sustain_and_fade_out() {
         .map(|s| s.abs())
         .fold(0.0f32, f32::max);
     assert!(at_end < 0.04, "expected master fade-out near beat 8 to silence tail, got {at_end}");
+
+    // 6. Input device deduplication removes virtual ALSA/PipeWire plugins & duplicate device names
+    let deduped = rustle_audio::engine::dedup_device_names([
+        ("Built-in Mic".to_string(), Some("pipewire".to_string())),
+        ("USB Condenser".to_string(), Some("sysdefault:CARD=USB".to_string())),
+        ("USB Condenser".to_string(), Some("plughw:CARD=USB".to_string())),
+        ("USB Condenser".to_string(), Some("surround51:CARD=USB".to_string())),
+        ("Monitor Null".to_string(), Some("null".to_string())),
+        ("Built-in Mic".to_string(), Some("sysdefault:CARD=PCH".to_string())),
+    ]);
+    assert_eq!(deduped, vec!["USB Condenser", "Built-in Mic"]);
 }
