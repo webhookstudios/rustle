@@ -38,10 +38,15 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.allocate_ui_with_layout(
-            Vec2::new((avail_w - 36.0).max(200.0), row_h),
+            Vec2::new((avail_w - 36.0).max(160.0), row_h),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+                egui::ScrollArea::horizontal()
+                    .id_salt("kb-row1-hscroll")
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 5.0;
                 ui.spacing_mut().interact_size.y = 15.0;
                 ui.spacing_mut().slider_rail_height = 4.0;
@@ -148,6 +153,8 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
                 {
                     st.actions.push(AppAction::RefreshMidiDevices);
                 }
+                        });
+                    });
             },
         );
         ui.allocate_ui_with_layout(
@@ -163,10 +170,15 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
 
     // Row 2: Live Arpeggiator + Sustain / Pitch Bend / Mod Wheel Expression
     ui.allocate_ui_with_layout(
-        Vec2::new(avail_w.max(200.0), 24.0),
+        Vec2::new(avail_w.max(160.0), 26.0),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+            egui::ScrollArea::horizontal()
+                .id_salt("kb-row2-hscroll")
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
             ui.spacing_mut().interact_size.y = 15.0;
             ui.spacing_mut().slider_rail_height = 4.0;
@@ -247,6 +259,8 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
             {
                 st.actions.push(AppAction::SetModWheel((mod_pct / 100.0).clamp(0.0, 1.0)));
             }
+                    });
+                });
         },
     );
 
@@ -268,7 +282,7 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
         (15, 27),
     ];
 
-    let kb_h = 68.0;
+    let kb_h = 66.0;
     let (kb_rect, kb_resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), kb_h), Sense::click_and_drag());
     let painter = ui.painter();

@@ -131,7 +131,17 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
     }
     let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body_rect));
 
-    let total_beats = (st.song.total_beats() + 16.0).max(32.0);
+    let rec_end = match st.record_session {
+        Some(crate::state::RecordSession::Audio { start_beat, .. }) => {
+            start_beat
+                + st.song
+                    .secs_to_beat(st.engine.live_rec_duration)
+                    .max((st.engine.playhead_beat - start_beat).max(0.0))
+                + 8.0
+        }
+        _ => 0.0,
+    };
+    let total_beats = (st.song.total_beats().max(rec_end) + 16.0).max(32.0);
     let canvas_w = (total_beats as f32 * st.px_per_beat).max(right_top.width());
 
     // Precompute vertical offsets for each track (accounting for expanded automation sub-lanes)
@@ -1183,11 +1193,73 @@ fn draw_lanes(
         }
     }
 
+    // Live microphone recording clip & waveform preview
+    if let Some(crate::state::RecordSession::Audio {
+        track_id,
+        start_beat,
+    }) = st.record_session
+        && let Some((_, top_off, _)) = track_tops.iter().find(|(id, _, _)| *id == track_id)
+    {
+        let lane_top = canvas.top() + top_off;
+        let dur_beats = st
+            .song
+            .secs_to_beat(st.engine.live_rec_duration)
+            .max((st.engine.playhead_beat - start_beat).max(0.15));
+        let x0 = canvas.left() + start_beat as f32 * px;
+        let w = (dur_beats as f32 * px).max(16.0);
+        let rec_rect = Rect::from_min_size(Pos2::new(x0, lane_top + 6.0), Vec2::new(w, ROW_H - 12.0));
+        let red = Color32::from_rgb(0xD9, 0x45, 0x45);
+        let painter = ui.painter();
+
+        painter.rect_filled(rec_rect, CornerRadius::same(8), kit::mix(p.card_bg, red, 0.22));
+        let hdr_rect = Rect::from_min_size(rec_rect.min, Vec2::new(rec_rect.width(), 18.0));
+        painter.rect_filled(
+            hdr_rect,
+            CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 },
+            kit::mix(p.card_bg, red, 0.45),
+        );
+        painter.with_clip_rect(ui.clip_rect().intersect(hdr_rect)).text(
+            Pos2::new(rec_rect.left() + 7.0, rec_rect.top() + 3.0),
+            Align2::LEFT_TOP,
+            format!("● Recording {:.1}s", st.engine.live_rec_duration),
+            FontId::proportional(11.0),
+            Color32::WHITE,
+        );
+
+        let body_rect = Rect::from_min_max(
+            Pos2::new(rec_rect.left() + 4.0, rec_rect.top() + 20.0),
+            Pos2::new(rec_rect.right() - 4.0, rec_rect.bottom() - 4.0),
+        );
+        let peaks = &st.engine.live_rec_peaks;
+        if !peaks.is_empty() && body_rect.width() > 2.0 {
+            let cy = body_rect.center().y;
+            let hh = body_rect.height() * 0.46;
+            let cols = (body_rect.width() as usize).max(1);
+            let full_w = body_rect.width().max(1.0);
+            for c in 0..cols {
+                let x = body_rect.left() + c as f32;
+                let frac0 = (c as f32 / full_w).clamp(0.0, 0.9999);
+                let frac1 = ((c as f32 + 1.0) / full_w).clamp(frac0, 1.0);
+                let p0 = ((frac0 * peaks.len() as f32).floor() as usize).min(peaks.len() - 1);
+                let p1 = ((frac1 * peaks.len() as f32).ceil() as usize).clamp(p0 + 1, peaks.len());
+                let raw_pk = peaks[p0..p1].iter().copied().fold(0.0f32, f32::max);
+                let amp = (raw_pk.clamp(0.0, 1.0).powf(0.8) * hh).max(1.5);
+                painter.line_segment([Pos2::new(x, cy - amp), Pos2::new(x, cy + amp)], Stroke::new(1.0, red));
+            }
+        }
+        painter.rect_stroke(rec_rect, CornerRadius::same(8), Stroke::new(1.8, red), egui::StrokeKind::Inside);
+    }
+
     // Playhead vertical line
     let ph_x = canvas.left() + st.engine.playhead_beat as f32 * px;
+    let ph_col = if st.record_session.is_some() {
+        Color32::from_rgb(0xD9, 0x45, 0x45)
+    } else {
+        p.accent
+    };
     ui.painter().line_segment(
         [Pos2::new(ph_x, canvas.top()), Pos2::new(ph_x, canvas.bottom())],
-        Stroke::new(2.0, p.accent),
+        Stroke::new(2.0, ph_col),
     );
 }
 

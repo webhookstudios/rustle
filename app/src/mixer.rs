@@ -13,11 +13,13 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
     ui.horizontal(|ui| {
         ui.add_space(12.0);
         ui.label(kit::display("Mixer", 18.0));
-        ui.label(
-            RichText::new("Adjust track levels, pan, and space sends across your song.")
-                .small()
-                .color(p.muted),
-        );
+        if ui.available_width() >= 640.0 {
+            ui.label(
+                RichText::new("Adjust track levels, pan, and space sends across your song.")
+                    .small()
+                    .color(p.muted),
+            );
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_space(12.0);
             if ui.button(format!("{}  Back to Timeline", icons::ROWS)).clicked() {

@@ -17,57 +17,86 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState, icon: Option<&egui::TextureHandle
     ScrollArea::vertical().show(ui, |ui| {
         ui.add_space(32.0);
         let avail = ui.available_width();
-        let col_w = avail.clamp(520.0, 980.0);
-        let pad = ((avail - col_w) * 0.5).max(20.0);
+        let col_w = (avail - 32.0).clamp(300.0, 980.0);
+        let pad = ((avail - col_w) * 0.5).max(16.0);
 
         ui.horizontal(|ui| {
             ui.add_space(pad);
             ui.vertical(|ui| {
                 ui.set_width(col_w);
 
-                // Hero row: icon + title/subtitle on left, action buttons on right
-                let actions_w = if st.has_session { 410.0 } else { 290.0 };
-                let left_w = (col_w - actions_w - 16.0).max(240.0);
-                ui.horizontal(|ui| {
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(left_w, 64.0),
-                        Layout::left_to_right(Align::Center),
-                        |ui| {
-                            if let Some(tex) = icon {
-                                ui.add(egui::Image::new(tex).fit_to_exact_size(Vec2::splat(54.0)));
-                                ui.add_space(12.0);
-                            }
-                            ui.vertical(|ui| {
-                                ui.label(kit::display("Rustle", 34.0));
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(
-                                            "Make music with loops, beats and instruments on your own computer.",
+                // Hero row: icon + title/subtitle on left, action buttons on right (or stacked on narrow windows)
+                let hero_btns = |ui: &mut Ui, st: &mut StudioState| {
+                    if kit::suggested_button(ui, &format!("{}  New blank song", icons::PLUS))
+                        .clicked()
+                    {
+                        st.actions.push(AppAction::NewTemplate(TemplateId::EmptySong));
+                    }
+                    if ui
+                        .button(format!("{}  Open project…", icons::FOLDER_OPEN))
+                        .clicked()
+                    {
+                        st.actions.push(AppAction::OpenProjectDialog);
+                    }
+                    if st.has_session && ui.button("Back to studio").clicked() {
+                        st.actions.push(AppAction::ResumeStudio);
+                    }
+                };
+                if col_w >= 680.0 {
+                    let actions_w = if st.has_session { 410.0 } else { 290.0 };
+                    let left_w = (col_w - actions_w - 16.0).max(240.0);
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(left_w, 64.0),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                if let Some(tex) = icon {
+                                    ui.add(egui::Image::new(tex).fit_to_exact_size(Vec2::splat(54.0)));
+                                    ui.add_space(12.0);
+                                }
+                                ui.vertical(|ui| {
+                                    ui.label(kit::display("Rustle", 34.0));
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(
+                                                "Make music with loops, beats and instruments on your own computer.",
+                                            )
+                                            .color(p.muted),
                                         )
-                                        .color(p.muted),
-                                    )
-                                    .wrap(),
-                                );
-                            });
-                        },
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if kit::suggested_button(ui, &format!("{}  New blank song", icons::PLUS))
-                            .clicked()
-                        {
-                            st.actions.push(AppAction::NewTemplate(TemplateId::EmptySong));
-                        }
-                        if ui
-                            .button(format!("{}  Open project…", icons::FOLDER_OPEN))
-                            .clicked()
-                        {
-                            st.actions.push(AppAction::OpenProjectDialog);
-                        }
-                        if st.has_session && ui.button("Back to studio").clicked() {
-                            st.actions.push(AppAction::ResumeStudio);
-                        }
+                                        .wrap(),
+                                    );
+                                });
+                            },
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            hero_btns(ui, st);
+                        });
                     });
-                });
+                } else {
+                    ui.horizontal(|ui| {
+                        if let Some(tex) = icon {
+                            ui.add(egui::Image::new(tex).fit_to_exact_size(Vec2::splat(48.0)));
+                            ui.add_space(10.0);
+                        }
+                        ui.vertical(|ui| {
+                            ui.label(kit::display("Rustle", 30.0));
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(
+                                        "Make music with loops, beats and instruments on your own computer.",
+                                    )
+                                    .color(p.muted),
+                                )
+                                .wrap(),
+                            );
+                        });
+                    });
+                    ui.add_space(10.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                        hero_btns(ui, st);
+                    });
+                }
 
                 ui.add_space(28.0);
 

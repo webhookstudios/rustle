@@ -31,9 +31,8 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState, icon: Option<&egui::TextureHandle
     let show_drawer_labels = avail_w >= 1360.0;
     let show_clock = avail_w >= 1260.0;
     let show_count_in_label = avail_w >= 1400.0;
-    let show_extra_file_btns = avail_w >= 1060.0;
     let right_w = if show_drawer_labels { 326.0 } else { 156.0 };
-    let left_w = (avail_w - right_w - 6.0).max(200.0);
+    let left_w = (avail_w - right_w - 6.0).max(160.0);
 
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
@@ -44,8 +43,13 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState, icon: Option<&egui::TextureHandle
             Layout::left_to_right(Align::Center),
             |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
-                ui.spacing_mut().item_spacing.x = 3.0;
-                ui.spacing_mut().slider_width = 58.0;
+                egui::ScrollArea::horizontal()
+                    .id_salt("hdr-left-hscroll")
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.horizontal_centered(|ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            ui.spacing_mut().slider_width = 58.0;
 
                 // Left: Start screen button + App mark + project title + File & Undo controls
                 if kit::icon_button(ui, icons::HOUSE, "Start screen").clicked() {
@@ -98,21 +102,18 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState, icon: Option<&egui::TextureHandle
                 }
                 ui.separator();
 
-                if show_extra_file_btns
-                    && kit::icon_button(ui, icons::FILE_PLUS, &format!("New from template ({})", cmd_key("N"))).clicked()
+                if kit::icon_button(ui, icons::FILE_PLUS, &format!("New from template ({})", cmd_key("N"))).clicked()
                 {
                     st.actions.push(AppAction::OpenDialog(Dialog::Templates));
                 }
-                if show_extra_file_btns
-                    && kit::icon_button(ui, icons::FOLDER_OPEN, &format!("Open project ({})", cmd_key("O"))).clicked()
+                if kit::icon_button(ui, icons::FOLDER_OPEN, &format!("Open project ({})", cmd_key("O"))).clicked()
                 {
                     st.actions.push(AppAction::OpenProjectDialog);
                 }
                 if kit::icon_button(ui, icons::FLOPPY_DISK, &format!("Save project ({})", cmd_key("S"))).clicked() {
                     st.actions.push(AppAction::SaveProject);
                 }
-                if show_extra_file_btns
-                    && kit::icon_button(ui, icons::EXPORT, &format!("Export song ({})", cmd_key("E"))).clicked()
+                if kit::icon_button(ui, icons::EXPORT, &format!("Export song ({})", cmd_key("E"))).clicked()
                 {
                     st.actions.push(AppAction::OpenDialog(Dialog::Export));
                 }
@@ -368,6 +369,8 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState, icon: Option<&egui::TextureHandle
                     &p,
                 );
                 m_resp.on_hover_text("Master output level (adjust Master Volume in Sound)");
+                        });
+                    });
             },
         );
 

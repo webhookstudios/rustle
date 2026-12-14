@@ -88,135 +88,144 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
     let color_idx = st.song.tracks[tr_idx].color_index;
     let t_col = track_color(color_idx);
 
+    let avail_w = ui.available_width();
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        ui.spacing_mut().button_padding = Vec2::new(7.0, 3.0);
-        ui.spacing_mut().interact_size.y = 24.0;
-        let mode_label = match st.song.tracks[tr_idx].clips[c_idx].content {
-            ClipContent::DrumPattern { .. } => "Drum Sequencer",
-            ClipContent::MidiNotes { .. } => "Piano Roll",
-            ClipContent::AudioClip { .. } => "Audio Clip",
-        };
-        let title_w = (ui.available_width() - 430.0).clamp(110.0, 230.0);
+        ui.spacing_mut().item_spacing.x = 4.0;
         ui.allocate_ui_with_layout(
-            Vec2::new(title_w, 24.0),
+            Vec2::new((avail_w - 34.0).max(120.0), 28.0),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                ui.add(egui::Label::new(kit::display(format!("{clip_name} · {mode_label}"), 15.0)).truncate());
+                ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+                ScrollArea::horizontal()
+                    .id_salt("ed-hdr-hscroll")
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.horizontal_centered(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.spacing_mut().button_padding = Vec2::new(7.0, 3.0);
+                            ui.spacing_mut().interact_size.y = 24.0;
+                            let mode_label = match st.song.tracks[tr_idx].clips[c_idx].content {
+                                ClipContent::DrumPattern { .. } => "Drum Sequencer",
+                                ClipContent::MidiNotes { .. } => "Piano Roll",
+                                ClipContent::AudioClip { .. } => "Audio Clip",
+                            };
+                            ui.label(kit::display(format!("{clip_name} · {mode_label}"), 15.0));
+
+                            let kit_cur = st.song.tracks[tr_idx].drum_kit;
+                            let inst_cur = st.song.tracks[tr_idx].instrument;
+                            let steps_cur = match st.song.tracks[tr_idx].clips[c_idx].content {
+                                ClipContent::DrumPattern { steps_per_bar, .. } => Some(steps_per_bar),
+                                _ => None,
+                            };
+                            let is_midi = matches!(
+                                st.song.tracks[tr_idx].clips[c_idx].content,
+                                ClipContent::MidiNotes { .. }
+                            );
+                            if let Some(steps_val) = steps_cur {
+                                egui::ComboBox::from_id_salt("ed-drum-kit")
+                                    .selected_text(kit_cur.label())
+                                    .show_ui(ui, |ui| {
+                                        for k in DrumKit::ALL {
+                                            if ui.selectable_label(kit_cur == k, k.label()).clicked() {
+                                                st.actions.push(AppAction::SetTrackDrumKit(tid, k));
+                                            }
+                                        }
+                                    });
+                                for n in [16u8, 32u8] {
+                                    if ui.selectable_label(steps_val == n, format!("{n} Steps")).clicked() {
+                                        if let ClipContent::DrumPattern { steps_per_bar, .. } =
+                                            &mut st.song.tracks[tr_idx].clips[c_idx].content
+                                        {
+                                            *steps_per_bar = n;
+                                        }
+                                        st.dirty = true;
+                                        st.actions.push(AppAction::SyncAudio);
+                                    }
+                                }
+                                let pat_btn = ui
+                                    .button(format!("{}  Patterns", icons::SPARKLE))
+                                    .on_hover_text("Load a starter drum pattern into this clip");
+                                egui::Popup::menu(&pat_btn).show(|ui| {
+                                    for pat_name in ["4-on-Floor", "Hip-Hop", "Breakbeat", "Lo-Fi Swing"] {
+                                        if ui.button(pat_name).clicked() {
+                                            st.push_undo(format!("{pat_name} Pattern"));
+                                            if let ClipContent::DrumPattern { rows: r, .. } =
+                                                &mut st.song.tracks[tr_idx].clips[c_idx].content
+                                            {
+                                                **r = drum_preset_rows(pat_name);
+                                            }
+                                            st.actions.push(AppAction::SyncAudio);
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                                if ui.button("Clear").on_hover_text("Clear all drum steps").clicked() {
+                                    st.push_undo("Clear Drum Pattern");
+                                    if let ClipContent::DrumPattern { rows: r, .. } =
+                                        &mut st.song.tracks[tr_idx].clips[c_idx].content
+                                    {
+                                        **r = [[0; MAX_DRUM_STEPS]; DRUM_ROWS];
+                                    }
+                                    st.actions.push(AppAction::SyncAudio);
+                                }
+                            } else if is_midi {
+                                egui::ComboBox::from_id_salt("ed-inst")
+                                    .selected_text(inst_cur.label())
+                                    .show_ui(ui, |ui| {
+                                        for inst in InstrumentPreset::ALL {
+                                            if ui.selectable_label(inst_cur == inst, inst.label()).clicked() {
+                                                st.actions.push(AppAction::SetTrackInstrument(tid, inst));
+                                            }
+                                        }
+                                    });
+                                if ui
+                                    .button(format!("{}  Quantize", icons::GRID_FOUR))
+                                    .on_hover_text("Snap all notes in this clip to the current grid")
+                                    .clicked()
+                                {
+                                    st.actions.push(AppAction::QuantizeClip {
+                                        track_id: tid,
+                                        clip_id: cid,
+                                    });
+                                }
+                                if ui
+                                    .add_enabled(!st.selected_notes.is_empty(), egui::Button::new("Delete"))
+                                    .on_hover_text("Delete selected note(s) (Del / Backspace)")
+                                    .clicked()
+                                {
+                                    st.actions.push(AppAction::DeleteSelectedNotes);
+                                }
+                                if ui
+                                    .button("Clear")
+                                    .on_hover_text("Clear all notes in this clip")
+                                    .clicked()
+                                {
+                                    st.actions.push(AppAction::ClearMidiClip {
+                                        track_id: tid,
+                                        clip_id: cid,
+                                    });
+                                }
+                                if avail_w > 900.0 {
+                                    ui.label(
+                                        RichText::new("Click empty to add · Right-click, double-click, or Del to remove")
+                                            .small()
+                                            .color(p.muted),
+                                    );
+                                }
+                            }
+                        });
+                    });
             },
         );
-
-        let kit_cur = st.song.tracks[tr_idx].drum_kit;
-        let inst_cur = st.song.tracks[tr_idx].instrument;
-        let steps_cur = match st.song.tracks[tr_idx].clips[c_idx].content {
-            ClipContent::DrumPattern { steps_per_bar, .. } => Some(steps_per_bar),
-            _ => None,
-        };
-        let is_midi = matches!(
-            st.song.tracks[tr_idx].clips[c_idx].content,
-            ClipContent::MidiNotes { .. }
+        ui.allocate_ui_with_layout(
+            Vec2::new(30.0, 28.0),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                if kit::icon_button(ui, icons::CARET_DOWN, "Hide editor").clicked() {
+                    st.settings.show_editor = false;
+                }
+            },
         );
-        if let Some(steps_val) = steps_cur {
-            egui::ComboBox::from_id_salt("ed-drum-kit")
-                .selected_text(kit_cur.label())
-                .show_ui(ui, |ui| {
-                    for k in DrumKit::ALL {
-                        if ui.selectable_label(kit_cur == k, k.label()).clicked() {
-                            st.actions.push(AppAction::SetTrackDrumKit(tid, k));
-                        }
-                    }
-                });
-            for n in [16u8, 32u8] {
-                if ui.selectable_label(steps_val == n, format!("{n} Steps")).clicked() {
-                    if let ClipContent::DrumPattern { steps_per_bar, .. } =
-                        &mut st.song.tracks[tr_idx].clips[c_idx].content
-                    {
-                        *steps_per_bar = n;
-                    }
-                    st.dirty = true;
-                    st.actions.push(AppAction::SyncAudio);
-                }
-            }
-            let pat_btn = ui
-                .button(format!("{}  Patterns", icons::SPARKLE))
-                .on_hover_text("Load a starter drum pattern into this clip");
-            egui::Popup::menu(&pat_btn).show(|ui| {
-                for pat_name in ["4-on-Floor", "Hip-Hop", "Breakbeat", "Lo-Fi Swing"] {
-                    if ui.button(pat_name).clicked() {
-                        st.push_undo(format!("{pat_name} Pattern"));
-                        if let ClipContent::DrumPattern { rows: r, .. } =
-                            &mut st.song.tracks[tr_idx].clips[c_idx].content
-                        {
-                            **r = drum_preset_rows(pat_name);
-                        }
-                        st.actions.push(AppAction::SyncAudio);
-                        ui.close();
-                    }
-                }
-            });
-            if ui.button("Clear").on_hover_text("Clear all drum steps").clicked() {
-                st.push_undo("Clear Drum Pattern");
-                if let ClipContent::DrumPattern { rows: r, .. } =
-                    &mut st.song.tracks[tr_idx].clips[c_idx].content
-                {
-                    **r = [[0; MAX_DRUM_STEPS]; DRUM_ROWS];
-                }
-                st.actions.push(AppAction::SyncAudio);
-            }
-        } else if is_midi {
-            egui::ComboBox::from_id_salt("ed-inst")
-                .selected_text(inst_cur.label())
-                .show_ui(ui, |ui| {
-                    for inst in InstrumentPreset::ALL {
-                        if ui.selectable_label(inst_cur == inst, inst.label()).clicked() {
-                            st.actions.push(AppAction::SetTrackInstrument(tid, inst));
-                        }
-                    }
-                });
-            if ui
-                .button(format!("{}  Quantize", icons::GRID_FOUR))
-                .on_hover_text("Snap all notes in this clip to the current grid")
-                .clicked()
-            {
-                st.actions.push(AppAction::QuantizeClip {
-                    track_id: tid,
-                    clip_id: cid,
-                });
-            }
-            if ui
-                .add_enabled(!st.selected_notes.is_empty(), egui::Button::new("Delete"))
-                .on_hover_text("Delete selected note(s) (Del / Backspace)")
-                .clicked()
-            {
-                st.actions.push(AppAction::DeleteSelectedNotes);
-            }
-            if ui
-                .button("Clear")
-                .on_hover_text("Clear all notes in this clip")
-                .clicked()
-            {
-                st.actions.push(AppAction::ClearMidiClip {
-                    track_id: tid,
-                    clip_id: cid,
-                });
-            }
-            if ui.available_width() > 210.0 {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new("Click empty to add · Right-click, double-click, or Del to remove")
-                            .small()
-                            .color(p.muted),
-                    )
-                    .truncate(),
-                );
-            }
-        }
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if kit::icon_button(ui, icons::CARET_DOWN, "Hide editor").clicked() {
-                st.settings.show_editor = false;
-            }
-        });
     });
     ui.separator();
 
@@ -803,210 +812,226 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
 
     ui.add_space(6.0);
     let mut changed = false;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-        ui.spacing_mut().interact_size.y = 15.0;
-        ui.spacing_mut().slider_rail_height = 4.0;
-        ui.spacing_mut().slider_width = 76.0;
-        ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
-        let old_g = gain;
-        ui.label(RichText::new("Gain").small());
-        if ui
-            .add(
-                egui::Slider::new(&mut gain, 0.0..=2.0)
-                    .fixed_decimals(2)
-                    .trailing_fill(true),
-            )
-            .changed()
-            && (gain - old_g).abs() > 0.005
-        {
-            changed = true;
-        }
+    ScrollArea::both()
+        .id_salt("audio-ed-controls")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+            ui.spacing_mut().interact_size.y = 15.0;
+            ui.spacing_mut().slider_rail_height = 4.0;
+            ui.spacing_mut().slider_width = 76.0;
+            ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
 
-        let old_t = trim_start;
-        ui.label(RichText::new("Trim Start").small());
-        if ui
-            .add(
-                egui::Slider::new(&mut trim_start, 0.0..=dur_secs.max(0.1))
-                    .suffix(" s")
-                    .fixed_decimals(2)
-                    .trailing_fill(true),
-            )
-            .changed()
-            && (trim_start - old_t).abs() > 0.005
-        {
-            changed = true;
-        }
+            // Row 1: Gain, Trim, Fades
+            ui.horizontal(|ui| {
+                let old_g = gain;
+                ui.label(RichText::new("Gain").small());
+                if ui
+                    .add(
+                        egui::Slider::new(&mut gain, 0.0..=2.0)
+                            .fixed_decimals(2)
+                            .trailing_fill(true),
+                    )
+                    .changed()
+                    && (gain - old_g).abs() > 0.005
+                {
+                    changed = true;
+                }
 
-        let old_fi = fade_in;
-        ui.label(RichText::new("Fade In").small());
-        if ui
-            .add(
-                egui::Slider::new(&mut fade_in, 0.0..=4.0)
-                    .suffix(" s")
-                    .fixed_decimals(2)
-                    .trailing_fill(true),
-            )
-            .changed()
-            && (fade_in - old_fi).abs() > 0.005
-        {
-            changed = true;
-        }
+                let old_t = trim_start;
+                ui.label(RichText::new("Trim Start").small());
+                if ui
+                    .add(
+                        egui::Slider::new(&mut trim_start, 0.0..=dur_secs.max(0.1))
+                            .suffix(" s")
+                            .fixed_decimals(2)
+                            .trailing_fill(true),
+                    )
+                    .changed()
+                    && (trim_start - old_t).abs() > 0.005
+                {
+                    changed = true;
+                }
 
-        let old_fo = fade_out;
-        ui.label(RichText::new("Fade Out").small());
-        if ui
-            .add(
-                egui::Slider::new(&mut fade_out, 0.0..=4.0)
-                    .suffix(" s")
-                    .fixed_decimals(2)
-                    .trailing_fill(true),
-            )
-            .changed()
-            && (fade_out - old_fo).abs() > 0.005
-        {
-            changed = true;
-        }
+                let old_fi = fade_in;
+                ui.label(RichText::new("Fade In").small());
+                if ui
+                    .add(
+                        egui::Slider::new(&mut fade_in, 0.0..=4.0)
+                            .suffix(" s")
+                            .fixed_decimals(2)
+                            .trailing_fill(true),
+                    )
+                    .changed()
+                    && (fade_in - old_fi).abs() > 0.005
+                {
+                    changed = true;
+                }
 
-        let old_rate = playback_rate;
-        ui.label(RichText::new("Speed").small());
-        if ui
-            .add(
-                egui::Slider::new(&mut playback_rate, 0.5..=2.0)
-                    .suffix("x")
-                    .fixed_decimals(2)
-                    .trailing_fill(true),
-            )
-            .changed()
-            && (playback_rate - old_rate).abs() > 0.005
-        {
-            changed = true;
-        }
-        if ui
-            .button(format!("{}  Fit to Clip", icons::ARROWS_IN_LINE_HORIZONTAL))
-            .on_hover_text("Match audio speed to fit this clip length at current BPM")
-            .clicked()
-        {
-            st.actions.push(AppAction::FitAudioClipToBars {
-                track_id: tid,
-                clip_id: cid,
+                let old_fo = fade_out;
+                ui.label(RichText::new("Fade Out").small());
+                if ui
+                    .add(
+                        egui::Slider::new(&mut fade_out, 0.0..=4.0)
+                            .suffix(" s")
+                            .fixed_decimals(2)
+                            .trailing_fill(true),
+                    )
+                    .changed()
+                    && (fade_out - old_fo).abs() > 0.005
+                {
+                    changed = true;
+                }
             });
-        }
 
-        let old_pitch = pitch_semitones;
-        ui.label(RichText::new("Pitch").small());
-        if ui
-            .add(
-                egui::Slider::new(&mut pitch_semitones, -12.0..=12.0)
-                    .step_by(0.5)
-                    .suffix(" st")
-                    .fixed_decimals(1)
-                    .trailing_fill(true),
-            )
-            .changed()
-            && (pitch_semitones - old_pitch).abs() > 0.05
-        {
-            changed = true;
-        }
-        if toggle_chip(
-            ui,
-            icons::LOCK_SIMPLE,
-            "Keep Pitch",
-            preserve_pitch,
-            "Preserve pitch when changing playback speed",
-            p,
-        )
-        .clicked()
-        {
-            preserve_pitch = !preserve_pitch;
-            changed = true;
-        }
-        let key_tag = format!(
-            "{} {}",
-            rustle_core::model::NOTE_NAMES[st.song.key_root as usize % 12],
-            match st.song.scale {
-                rustle_core::model::ScaleKind::Major => "Maj",
-                rustle_core::model::ScaleKind::Minor => "Min",
-                rustle_core::model::ScaleKind::PentatonicMajor => "Maj5",
-                rustle_core::model::ScaleKind::PentatonicMinor => "Min5",
-                rustle_core::model::ScaleKind::Dorian => "Dor",
-                rustle_core::model::ScaleKind::Mixolydian => "Mix",
-            }
-        );
-        let mut tune_pct = pitch_correction * 100.0;
-        let old_tune = tune_pct;
-        ui.label(RichText::new(format!("Vocal Tune ({key_tag})")).small())
-            .on_hover_text("Snap vocal/melodic pitch cleanly into the song key");
-        if ui
-            .add(
-                egui::Slider::new(&mut tune_pct, 0.0..=100.0)
-                    .suffix("%")
-                    .fixed_decimals(0)
-                    .trailing_fill(true),
-            )
-            .changed()
-            && (tune_pct - old_tune).abs() > 0.5
-        {
-            pitch_correction = (tune_pct / 100.0).clamp(0.0, 1.0);
-            changed = true;
-        }
-        if ui
-            .button(format!("{}  Slice to Pads", icons::SQUARES_FOUR))
-            .on_hover_text("Chop this audio clip into 8 drum pads on a new Drums track")
-            .clicked()
-        {
-            st.actions.push(AppAction::SliceAudioToPads {
-                track_id: tid,
-                clip_id: cid,
-            });
-        }
+            // Row 2: Speed, Pitch, Vocal Tune
+            ui.horizontal(|ui| {
+                let old_rate = playback_rate;
+                ui.label(RichText::new("Speed").small());
+                if ui
+                    .add(
+                        egui::Slider::new(&mut playback_rate, 0.5..=2.0)
+                            .suffix("x")
+                            .fixed_decimals(2)
+                            .trailing_fill(true),
+                    )
+                    .changed()
+                    && (playback_rate - old_rate).abs() > 0.005
+                {
+                    changed = true;
+                }
+                if ui
+                    .button(format!("{}  Fit to Clip", icons::ARROWS_IN_LINE_HORIZONTAL))
+                    .on_hover_text("Match audio speed to fit this clip length at current BPM")
+                    .clicked()
+                {
+                    st.actions.push(AppAction::FitAudioClipToBars {
+                        track_id: tid,
+                        clip_id: cid,
+                    });
+                }
 
-        if ui
-            .button(format!("{}  Normalize", icons::WAVEFORM))
-            .on_hover_text("Raise peak level cleanly to 95%")
-            .clicked()
-        {
-            st.actions.push(AppAction::NormalizeAudioClip {
-                track_id: tid,
-                clip_id: cid,
+                let old_pitch = pitch_semitones;
+                ui.label(RichText::new("Pitch").small());
+                if ui
+                    .add(
+                        egui::Slider::new(&mut pitch_semitones, -12.0..=12.0)
+                            .step_by(0.5)
+                            .suffix(" st")
+                            .fixed_decimals(1)
+                            .trailing_fill(true),
+                    )
+                    .changed()
+                    && (pitch_semitones - old_pitch).abs() > 0.05
+                {
+                    changed = true;
+                }
+                if toggle_chip(
+                    ui,
+                    icons::LOCK_SIMPLE,
+                    "Keep Pitch",
+                    preserve_pitch,
+                    "Preserve pitch when changing playback speed",
+                    p,
+                )
+                .clicked()
+                {
+                    preserve_pitch = !preserve_pitch;
+                    changed = true;
+                }
+                let key_tag = format!(
+                    "{} {}",
+                    rustle_core::model::NOTE_NAMES[st.song.key_root as usize % 12],
+                    match st.song.scale {
+                        rustle_core::model::ScaleKind::Major => "Maj",
+                        rustle_core::model::ScaleKind::Minor => "Min",
+                        rustle_core::model::ScaleKind::PentatonicMajor => "Maj5",
+                        rustle_core::model::ScaleKind::PentatonicMinor => "Min5",
+                        rustle_core::model::ScaleKind::Dorian => "Dor",
+                        rustle_core::model::ScaleKind::Mixolydian => "Mix",
+                    }
+                );
+                let mut tune_pct = pitch_correction * 100.0;
+                let old_tune = tune_pct;
+                ui.label(RichText::new(format!("Vocal Tune ({key_tag})")).small())
+                    .on_hover_text("Snap vocal/melodic pitch cleanly into the song key");
+                if ui
+                    .add(
+                        egui::Slider::new(&mut tune_pct, 0.0..=100.0)
+                            .suffix("%")
+                            .fixed_decimals(0)
+                            .trailing_fill(true),
+                    )
+                    .changed()
+                    && (tune_pct - old_tune).abs() > 0.5
+                {
+                    pitch_correction = (tune_pct / 100.0).clamp(0.0, 1.0);
+                    changed = true;
+                }
             });
-        }
-        if toggle_chip(
-            ui,
-            icons::ARROWS_LEFT_RIGHT,
-            "Reverse",
-            reversed,
-            "Play this audio clip backwards",
-            p,
-        )
-        .clicked()
-        {
-            st.actions.push(AppAction::ToggleReverseAudioClip {
-                track_id: tid,
-                clip_id: cid,
-            });
-        }
 
-        ui.separator();
-        ui.label("Mic");
-        let (m_rect, _) = ui.allocate_exact_size(Vec2::new(56.0, 10.0), Sense::hover());
-        draw_mono_meter(ui, m_rect, st.engine.mic_peak, p);
-        if toggle_chip(
-            ui,
-            icons::HEADPHONES,
-            "Monitor",
-            st.settings.monitor_input,
-            "Hear live microphone input",
-            p,
-        )
-        .clicked()
-        {
-            st.actions.push(AppAction::SetInputMonitoring(!st.settings.monitor_input));
-        }
-        if ui.button(format!("{}  Import Audio…", icons::MUSIC_NOTES_PLUS)).clicked() {
-            st.actions.push(AppAction::ImportAudioFile(Some(tid)));
-        }
-    });
+            // Row 3: Slice, Normalize, Reverse, Mic Monitor & Import
+            ui.horizontal(|ui| {
+                if ui
+                    .button(format!("{}  Slice to Pads", icons::SQUARES_FOUR))
+                    .on_hover_text("Chop this audio clip into 8 drum pads on a new Drums track")
+                    .clicked()
+                {
+                    st.actions.push(AppAction::SliceAudioToPads {
+                        track_id: tid,
+                        clip_id: cid,
+                    });
+                }
+                if ui
+                    .button(format!("{}  Normalize", icons::WAVEFORM))
+                    .on_hover_text("Raise peak level cleanly to 95%")
+                    .clicked()
+                {
+                    st.actions.push(AppAction::NormalizeAudioClip {
+                        track_id: tid,
+                        clip_id: cid,
+                    });
+                }
+                if toggle_chip(
+                    ui,
+                    icons::ARROWS_LEFT_RIGHT,
+                    "Reverse",
+                    reversed,
+                    "Play this audio clip backwards",
+                    p,
+                )
+                .clicked()
+                {
+                    st.actions.push(AppAction::ToggleReverseAudioClip {
+                        track_id: tid,
+                        clip_id: cid,
+                    });
+                }
+
+                ui.separator();
+                ui.label(RichText::new("Mic").small());
+                let (m_rect, _) = ui.allocate_exact_size(Vec2::new(56.0, 10.0), Sense::hover());
+                draw_mono_meter(ui, m_rect, st.engine.mic_peak, p);
+                if toggle_chip(
+                    ui,
+                    icons::HEADPHONES,
+                    "Monitor",
+                    st.settings.monitor_input,
+                    "Hear live microphone input",
+                    p,
+                )
+                .clicked()
+                {
+                    st.actions.push(AppAction::SetInputMonitoring(!st.settings.monitor_input));
+                }
+                if ui
+                    .button(format!("{}  Import Audio…", icons::MUSIC_NOTES_PLUS))
+                    .clicked()
+                {
+                    st.actions.push(AppAction::ImportAudioFile(Some(tid)));
+                }
+            });
+        });
 
     if changed {
         if let Some(tr) = st.song.find_track_mut(tid)

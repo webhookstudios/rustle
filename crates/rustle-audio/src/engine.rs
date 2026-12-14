@@ -20,6 +20,8 @@ pub struct EngineSnapshot {
     pub master_peaks: [f32; 2],
     pub track_peaks: BTreeMap<u64, f32>,
     pub mic_peak: f32,
+    pub live_rec_peaks: Vec<f32>,
+    pub live_rec_duration: f64,
     pub tuner: Option<TunerReading>,
     pub auditioning_loop_id: Option<String>,
     pub output_error: Option<String>,
@@ -38,6 +40,7 @@ struct MicState {
     peak: AtomicU32,
     sample_rate: AtomicU32,
     samples: Mutex<Vec<f32>>,
+    live_peaks: Mutex<Vec<f32>>,
     monitor_ring: Mutex<VecDeque<f32>>,
     tuner_ring: Mutex<VecDeque<f32>>,
 }
@@ -71,6 +74,7 @@ impl AudioEngine {
             peak: AtomicU32::new(0.0f32.to_bits()),
             sample_rate: AtomicU32::new(44_100),
             samples: Mutex::new(Vec::new()),
+            live_peaks: Mutex::new(Vec::new()),
             monitor_ring: Mutex::new(VecDeque::with_capacity(4096)),
             tuner_ring: Mutex::new(VecDeque::with_capacity(2048)),
         });
@@ -337,6 +341,9 @@ impl AudioEngine {
         if let Ok(mut buf) = self.mic.samples.lock() {
             buf.clear();
         }
+        if let Ok(mut pk) = self.mic.live_peaks.lock() {
+            pk.clear();
+        }
         self.mic.recording.store(true, Ordering::SeqCst);
         true
     }
@@ -347,6 +354,9 @@ impl AudioEngine {
             let mut buf = self.mic.samples.lock().ok()?;
             std::mem::take(&mut *buf)
         };
+        if let Ok(mut pk) = self.mic.live_peaks.lock() {
+            pk.clear();
+        }
         if samples.len() < 1024 {
             return None;
         }
@@ -357,6 +367,25 @@ impl AudioEngine {
     }
 
     pub fn snapshot(&self) -> EngineSnapshot {
+        let recording = self.mic.recording.load(Ordering::Relaxed);
+        let (live_rec_peaks, live_rec_duration) = if recording {
+            let peaks = self
+                .mic
+                .live_peaks
+                .try_lock()
+                .map(|v| v.clone())
+                .unwrap_or_default();
+            let rate = self.mic.sample_rate.load(Ordering::Relaxed).max(1) as f64;
+            let dur = self
+                .mic
+                .samples
+                .try_lock()
+                .map(|b| (b.len() / 2) as f64 / rate)
+                .unwrap_or_else(|_| (peaks.len() * 256) as f64 / rate);
+            (peaks, dur)
+        } else {
+            (Vec::new(), 0.0)
+        };
         let tuner = if self.mic.tuner_enabled.load(Ordering::Relaxed)
             && let Ok(ring) = self.mic.tuner_ring.try_lock()
             && ring.len() >= 1024
@@ -369,6 +398,8 @@ impl AudioEngine {
         };
         let mut snap = EngineSnapshot {
             mic_peak: f32::from_bits(self.mic.peak.load(Ordering::Relaxed)),
+            live_rec_peaks,
+            live_rec_duration,
             tuner,
             auditioning_loop_id: self.audition_id.clone(),
             output_error: self.output_error.clone(),
@@ -598,18 +629,36 @@ where
                 }
             }
 
-            if rec && let Ok(mut buf) = mic.samples.try_lock() {
-                buf.reserve(frames * 2);
-                for f in 0..frames {
-                    let l = <f32 as cpal::FromSample<T>>::from_sample_(data[f * ch]);
-                    let r = if ch >= 2 {
-                        <f32 as cpal::FromSample<T>>::from_sample_(data[f * ch + 1])
-                    } else {
-                        l
-                    };
-                    peak = peak.max(l.abs()).max(r.abs());
-                    buf.push(l);
-                    buf.push(r);
+            if rec {
+                let mut sub_pk = 0.0f32;
+                let mut sub_cnt = 0usize;
+                let mut new_peaks = Vec::with_capacity(frames.div_ceil(256) + 1);
+                if let Ok(mut buf) = mic.samples.try_lock() {
+                    buf.reserve(frames * 2);
+                    for f in 0..frames {
+                        let l = <f32 as cpal::FromSample<T>>::from_sample_(data[f * ch]);
+                        let r = if ch >= 2 {
+                            <f32 as cpal::FromSample<T>>::from_sample_(data[f * ch + 1])
+                        } else {
+                            l
+                        };
+                        let abs = l.abs().max(r.abs());
+                        peak = peak.max(abs);
+                        sub_pk = sub_pk.max(abs);
+                        sub_cnt += 1;
+                        if sub_cnt >= 256 || f + 1 == frames {
+                            new_peaks.push(sub_pk.min(1.0));
+                            sub_pk = 0.0;
+                            sub_cnt = 0;
+                        }
+                        buf.push(l);
+                        buf.push(r);
+                    }
+                }
+                if !new_peaks.is_empty()
+                    && let Ok(mut pk) = mic.live_peaks.try_lock()
+                {
+                    pk.extend_from_slice(&new_peaks);
                 }
             } else {
                 for &s in data {

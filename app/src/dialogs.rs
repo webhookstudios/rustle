@@ -24,7 +24,7 @@ pub fn draw(ctx: &egui::Context, st: &mut StudioState, icon: Option<&egui::Textu
         Dialog::About => "About Rustle",
     };
 
-    let width = match dialog {
+    let width: f32 = match dialog {
         Dialog::Templates => 540.0,
         Dialog::Export => 440.0,
         Dialog::Shortcuts => 460.0,
@@ -33,13 +33,17 @@ pub fn draw(ctx: &egui::Context, st: &mut StudioState, icon: Option<&egui::Textu
         Dialog::About => 380.0,
     };
 
+    let screen_r = ctx.content_rect();
+    let max_dlg_w = width.min((screen_r.width() - 32.0).max(280.0));
+    let max_dlg_h = (screen_r.height() - 100.0).max(200.0);
+
     egui::Window::new(title)
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-        .default_width(width)
-        .max_width(width)
+        .default_width(max_dlg_w)
+        .max_width(max_dlg_w)
         .frame(
             egui::Frame::window(&ctx.global_style())
                 .fill(p.popover_bg)
@@ -48,15 +52,18 @@ pub fn draw(ctx: &egui::Context, st: &mut StudioState, icon: Option<&egui::Textu
                 .inner_margin(Margin::same(18)),
         )
         .show(ctx, |ui| {
-            ui.set_min_width((width - 36.0).max(320.0));
-            match dialog {
-                Dialog::Templates => draw_templates(ui, st, &p),
-                Dialog::Export => draw_export(ui, st, &p),
-                Dialog::Shortcuts => draw_shortcuts(ui, &p),
-                Dialog::Guide => draw_guide(ui, st, &p),
-                Dialog::Legal => draw_legal(ui, &p),
-                Dialog::About => draw_about(ui, st, icon, &p),
-            }
+            ui.set_min_width((max_dlg_w - 36.0).max(240.0));
+            egui::ScrollArea::vertical()
+                .id_salt(("dlg-scroll", title))
+                .max_height(max_dlg_h)
+                .show(ui, |ui| match dialog {
+                    Dialog::Templates => draw_templates(ui, st, &p),
+                    Dialog::Export => draw_export(ui, st, &p),
+                    Dialog::Shortcuts => draw_shortcuts(ui, &p),
+                    Dialog::Guide => draw_guide(ui, st, &p),
+                    Dialog::Legal => draw_legal(ui, &p),
+                    Dialog::About => draw_about(ui, st, icon, &p),
+                });
         });
 
     if !open {
@@ -75,14 +82,14 @@ fn draw_templates(ui: &mut Ui, st: &mut StudioState, p: &kit::Palette) {
             .inner_margin(Margin::symmetric(14, 12))
             .show(ui, |ui| {
                 let btn_w = 78.0;
-                let text_w = (ui.available_width() - btn_w - 16.0).max(240.0);
+                let text_w = (ui.available_width() - btn_w - 16.0).max(120.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 12.0;
                     ui.allocate_ui_with_layout(
                         Vec2::new(text_w, 0.0),
                         Layout::top_down(Align::LEFT),
                         |ui| {
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
                                 ui.label(kit::display(t.name, 16.0));
                                 kit::badge(ui, &format!("{} BPM", t.bpm));
