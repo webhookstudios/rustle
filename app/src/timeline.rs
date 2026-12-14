@@ -13,9 +13,9 @@ use sedge_kit::{self as kit, Palette, icons};
 use crate::state::{AppAction, StudioState};
 use crate::theme_ext::{clip_fill, clip_stroke, draw_mono_meter, pill_toggle, track_color};
 
-const HEADER_W: f32 = 236.0;
+const HEADER_W: f32 = 248.0;
 const RULER_H: f32 = 30.0;
-const MARKER_H: f32 = 22.0;
+const MARKER_H: f32 = 26.0;
 const ROW_H: f32 = 92.0;
 const AUTO_H: f32 = 58.0;
 
@@ -80,9 +80,11 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
     );
     let mut left_m_ui = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(left_marker.shrink2(Vec2::new(8.0, 1.0)))
+            .max_rect(left_marker.shrink2(Vec2::new(8.0, 2.0)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
+    left_m_ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
+    left_m_ui.spacing_mut().interact_size.y = 20.0;
     left_m_ui.label(RichText::new("Sections").small().color(p.muted));
     left_m_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         if ui
@@ -423,58 +425,77 @@ fn draw_track_headers(
             }
         });
 
-        let inner = row_rect.shrink2(Vec2::new(10.0, 5.0));
+        let inner = Rect::from_min_max(
+            row_rect.min + Vec2::new(12.0, 5.0),
+            row_rect.max - Vec2::new(10.0, 5.0),
+        );
         let mut cell = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(inner)
                 .layout(egui::Layout::top_down(egui::Align::LEFT)),
         );
-        cell.spacing_mut().item_spacing = Vec2::new(4.0, 2.0);
-        cell.spacing_mut().interact_size.y = 20.0;
-        cell.spacing_mut().slider_width = 92.0;
+        cell.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
+        cell.spacing_mut().interact_size.y = 16.0;
+        cell.spacing_mut().slider_rail_height = 4.0;
+        cell.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
+        cell.spacing_mut().slider_width = 104.0;
 
-        // Row 1: Icon + Name + M/S/R/A pills
+        // Row 1: Icon + Name (bounded) + M/S/R/A pills
+        let row1_h = 22.0;
+        let pills_w = 4.0 * 22.0 + 3.0 * 3.0 + 6.0;
+        let name_area_w = (inner.width() - pills_w).max(60.0);
         cell.horizontal(|ui| {
-            let kind_icon = match kind {
-                TrackKind::Drums => icons::DISC,
-                TrackKind::Instrument => icons::PIANO_KEYS,
-                TrackKind::Audio => icons::MICROPHONE,
-            };
-            ui.label(RichText::new(kind_icon).size(14.0).color(t_col));
+            ui.set_height(row1_h);
+            ui.allocate_ui_with_layout(
+                Vec2::new(name_area_w, row1_h),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+                    let kind_icon = match kind {
+                        TrackKind::Drums => icons::DISC,
+                        TrackKind::Instrument => icons::PIANO_KEYS,
+                        TrackKind::Audio => icons::MICROPHONE,
+                    };
+                    ui.label(RichText::new(kind_icon).size(14.0).color(t_col));
 
-            let is_renaming = st.renaming_track.as_ref().is_some_and(|(id, _)| *id == tid);
-            if is_renaming {
-                if let Some((_, buf)) = &mut st.renaming_track {
-                    let r = ui.add(TextEdit::singleline(buf).desired_width(82.0));
-                    r.request_focus();
-                    if r.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        let new_name = buf.trim().to_string();
-                        st.renaming_track = None;
-                        if !new_name.is_empty() && new_name != name {
-                            st.push_undo("Rename Track");
-                            if let Some(t) = st.song.find_track_mut(tid) {
-                                t.name = new_name;
+                    let is_renaming = st.renaming_track.as_ref().is_some_and(|(id, _)| *id == tid);
+                    if is_renaming {
+                        if let Some((_, buf)) = &mut st.renaming_track {
+                            let r = ui.add(
+                                TextEdit::singleline(buf)
+                                    .desired_width((name_area_w - 26.0).max(50.0)),
+                            );
+                            r.request_focus();
+                            if r.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                let new_name = buf.trim().to_string();
+                                st.renaming_track = None;
+                                if !new_name.is_empty() && new_name != name {
+                                    st.push_undo("Rename Track");
+                                    if let Some(t) = st.song.find_track_mut(tid) {
+                                        t.name = new_name;
+                                    }
+                                }
                             }
                         }
+                    } else {
+                        let lbl = ui
+                            .add(
+                                egui::Label::new(RichText::new(&name).strong().size(13.0))
+                                    .truncate()
+                                    .sense(Sense::click()),
+                            )
+                            .on_hover_text("Double-click to rename track");
+                        if lbl.double_clicked() {
+                            st.renaming_track = Some((tid, name.clone()));
+                        } else if lbl.clicked() {
+                            st.select_track(tid);
+                        }
                     }
-                }
-            } else {
-                let lbl = ui
-                    .add(
-                        egui::Label::new(RichText::new(&name).strong().size(13.0))
-                            .truncate()
-                            .sense(Sense::click()),
-                    )
-                    .on_hover_text("Double-click to rename track");
-                if lbl.double_clicked() {
-                    st.renaming_track = Some((tid, name.clone()));
-                } else if lbl.clicked() {
-                    st.select_track(tid);
-                }
-            }
+                },
+            );
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.spacing_mut().item_spacing.x = 3.0;
                 if pill_toggle(
                     ui,
                     "A",
@@ -546,9 +567,16 @@ fn draw_track_headers(
             });
         });
 
-        // Row 2: Preset subtitle + meter
+        // Row 2: Preset subtitle (bounded) + meter
+        let sub_w = (inner.width() - 74.0).max(60.0);
         cell.horizontal(|ui| {
-            ui.label(RichText::new(preset_lbl).small().color(p.muted));
+            ui.allocate_ui_with_layout(
+                Vec2::new(sub_w, 16.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.add(egui::Label::new(RichText::new(preset_lbl).small().color(p.muted)).truncate());
+                },
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let peak = track_peaks.get(&tid).copied().unwrap_or(0.0);
                 let (m_rect, _) = ui.allocate_exact_size(Vec2::new(66.0, 6.0), Sense::hover());

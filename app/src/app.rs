@@ -101,6 +101,7 @@ impl RustleApp {
 
         if let Ok(view) = std::env::var("RUSTLE_SHOT_VIEW") {
             match view.as_str() {
+                "timeline" => settings.show_mixer = false,
                 "mixer" => settings.show_mixer = true,
                 "keyboard" => {
                     settings.show_mixer = false;
@@ -214,11 +215,16 @@ impl RustleApp {
         // Left Loop Browser
         if self.state.settings.show_loops {
             egui::Panel::left("rustle-loops")
-                .exact_size(256.0)
+                .exact_size(264.0)
                 .frame(
                     egui::Frame::new()
                         .fill(p.sidebar_bg)
-                        .inner_margin(Margin::same(10))
+                        .inner_margin(Margin {
+                            left: 14,
+                            right: 12,
+                            top: 10,
+                            bottom: 10,
+                        })
                         .stroke(Stroke::new(1.0, p.line)),
                 )
                 .show(ui, |ui| loops_panel::draw(ui, &mut self.state));
@@ -227,11 +233,16 @@ impl RustleApp {
         // Right Sound & Effects Inspector
         if self.state.settings.show_inspector {
             egui::Panel::right("rustle-inspector")
-                .exact_size(264.0)
+                .exact_size(280.0)
                 .frame(
                     egui::Frame::new()
                         .fill(p.sidebar_bg)
-                        .inner_margin(Margin::same(10))
+                        .inner_margin(Margin {
+                            left: 16,
+                            right: 14,
+                            top: 10,
+                            bottom: 10,
+                        })
                         .stroke(Stroke::new(1.0, p.line)),
                 )
                 .show(ui, |ui| inspector::draw(ui, &mut self.state));
@@ -240,7 +251,7 @@ impl RustleApp {
         // Bottom On-Screen Keyboard (if open)
         if self.state.settings.show_keyboard {
             egui::Panel::bottom("rustle-keyboard")
-                .exact_size(126.0)
+                .exact_size(136.0)
                 .frame(
                     egui::Frame::new()
                         .fill(p.header_bg)
@@ -305,7 +316,9 @@ impl RustleApp {
                 self.state.settings.height = r.height();
             }
         }
-        self.state.settings.save(&self.state.settings_path);
+        if self.shot.is_none() {
+            self.state.settings.save(&self.state.settings_path);
+        }
     }
 
     fn frame_start(&mut self, ctx: &egui::Context) {
@@ -575,14 +588,31 @@ impl RustleApp {
                 if ctx.input(|i| i.key_pressed(Key::X)) {
                     self.state.piano_octave = (self.state.piano_octave + 1).min(6);
                 }
-                if ctx.input(|i| i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace))
-                    && let (Some(tid), Some(cid)) =
+                if ctx.input(|i| i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace)) {
+                    let is_midi_editor = self.state.settings.show_editor
+                        && !self.state.settings.show_mixer
+                        && !self.state.selected_notes.is_empty()
+                        && self
+                            .state
+                            .selected_track_id
+                            .zip(self.state.selected_clip_id)
+                            .is_some_and(|(tid, cid)| {
+                                self.state
+                                    .song
+                                    .find_track(tid)
+                                    .and_then(|t| t.find_clip(cid))
+                                    .is_some_and(|c| matches!(c.content, ClipContent::MidiNotes { .. }))
+                            });
+                    if is_midi_editor {
+                        acts.push(AppAction::DeleteSelectedNotes);
+                    } else if let (Some(tid), Some(cid)) =
                         (self.state.selected_track_id, self.state.selected_clip_id)
-                {
-                    acts.push(AppAction::DeleteClip {
-                        track_id: tid,
-                        clip_id: cid,
-                    });
+                    {
+                        acts.push(AppAction::DeleteClip {
+                            track_id: tid,
+                            clip_id: cid,
+                        });
+                    }
                 }
 
                 // Musical typing keys (A-P)
@@ -1190,6 +1220,45 @@ impl RustleApp {
                             self.audio.sync_song(&self.state.song);
                         }
                     }
+                }
+                AppAction::PreviewNote {
+                    pitch,
+                    velocity,
+                    duration_secs,
+                } => {
+                    self.audio.preview_note(
+                        self.state.selected_track_id,
+                        pitch,
+                        velocity,
+                        duration_secs,
+                    );
+                }
+                AppAction::DeleteSelectedNotes => {
+                    if !self.state.selected_notes.is_empty()
+                        && let (Some(tid), Some(cid)) =
+                            (self.state.selected_track_id, self.state.selected_clip_id)
+                    {
+                        self.state.push_undo("Delete Notes");
+                        if let Some(tr) = self.state.song.find_track_mut(tid)
+                            && let Some(c) = tr.find_clip_mut(cid)
+                            && let ClipContent::MidiNotes { notes, .. } = &mut c.content
+                        {
+                            notes.retain(|n| !self.state.selected_notes.contains(&n.id));
+                        }
+                        self.state.selected_notes.clear();
+                        self.audio.sync_song(&self.state.song);
+                    }
+                }
+                AppAction::ClearMidiClip { track_id, clip_id } => {
+                    self.state.push_undo("Clear Notes");
+                    if let Some(tr) = self.state.song.find_track_mut(track_id)
+                        && let Some(c) = tr.find_clip_mut(clip_id)
+                        && let ClipContent::MidiNotes { notes, .. } = &mut c.content
+                    {
+                        notes.clear();
+                    }
+                    self.state.selected_notes.clear();
+                    self.audio.sync_song(&self.state.song);
                 }
                 AppAction::SyncAudio => {
                     self.audio.set_metronome(self.state.metronome);

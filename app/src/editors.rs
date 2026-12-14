@@ -89,13 +89,22 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
     let t_col = track_color(color_idx);
 
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.spacing_mut().button_padding = Vec2::new(7.0, 3.0);
+        ui.spacing_mut().interact_size.y = 24.0;
         let mode_label = match st.song.tracks[tr_idx].clips[c_idx].content {
             ClipContent::DrumPattern { .. } => "Drum Sequencer",
             ClipContent::MidiNotes { .. } => "Piano Roll",
             ClipContent::AudioClip { .. } => "Audio Clip",
         };
-        ui.label(kit::display(format!("{clip_name} · {mode_label}"), 15.5));
+        let title_w = (ui.available_width() - 430.0).clamp(110.0, 230.0);
+        ui.allocate_ui_with_layout(
+            Vec2::new(title_w, 24.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.add(egui::Label::new(kit::display(format!("{clip_name} · {mode_label}"), 15.0)).truncate());
+            },
+        );
 
         let kit_cur = st.song.tracks[tr_idx].drum_kit;
         let inst_cur = st.song.tracks[tr_idx].instrument;
@@ -174,11 +183,33 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
                     clip_id: cid,
                 });
             }
-            ui.label(
-                RichText::new("Click to add · Shift+Click to multi-select")
-                    .small()
-                    .color(p.muted),
-            );
+            if ui
+                .add_enabled(!st.selected_notes.is_empty(), egui::Button::new("Delete"))
+                .on_hover_text("Delete selected note(s) (Del / Backspace)")
+                .clicked()
+            {
+                st.actions.push(AppAction::DeleteSelectedNotes);
+            }
+            if ui
+                .button("Clear")
+                .on_hover_text("Clear all notes in this clip")
+                .clicked()
+            {
+                st.actions.push(AppAction::ClearMidiClip {
+                    track_id: tid,
+                    clip_id: cid,
+                });
+            }
+            if ui.available_width() > 210.0 {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("Click empty to add · Right-click, double-click, or Del to remove")
+                            .small()
+                            .color(p.muted),
+                    )
+                    .truncate(),
+                );
+            }
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -438,10 +469,16 @@ fn draw_piano_roll(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palette
                     );
                 }
                 let k_resp = ui.interact(key_r, ui.scope_id().with(("pr-key", pitch)), Sense::click_and_drag());
-                if k_resp.drag_started() || k_resp.clicked() {
+                if k_resp.drag_started() {
                     st.actions.push(AppAction::LiveNoteOn { pitch, velocity: st.play_velocity });
                 } else if k_resp.drag_stopped() {
                     st.actions.push(AppAction::LiveNoteOff { pitch });
+                } else if k_resp.clicked() {
+                    st.actions.push(AppAction::PreviewNote {
+                        pitch,
+                        velocity: st.play_velocity,
+                        duration_secs: 0.28,
+                    });
                 }
 
                 let lane_r = Rect::from_min_size(Pos2::new(grid_rect.left(), y), Vec2::new(grid_w, NOTE_ROW_H));
@@ -496,7 +533,7 @@ fn draw_piano_roll(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palette
                 }
                 let n_resp = ui.interact(nr, ui.scope_id().with(("pr-note", n.id)), Sense::click_and_drag());
 
-                if n_resp.secondary_clicked() {
+                if n_resp.secondary_clicked() || n_resp.double_clicked() {
                     delete_id = Some(n.id);
                 } else if n_resp.clicked() {
                     if ui.input(|i| i.modifiers.shift) {
@@ -598,9 +635,10 @@ fn draw_piano_roll(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palette
                 st.selected_notes.clear();
                 st.selected_notes.insert(note.id);
                 notes.push(note);
-                st.actions.push(AppAction::LiveNoteOn {
+                st.actions.push(AppAction::PreviewNote {
                     pitch,
                     velocity: st.play_velocity,
+                    duration_secs: 0.25,
                 });
                 changed = true;
             }

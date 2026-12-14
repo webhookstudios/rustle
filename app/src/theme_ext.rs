@@ -65,12 +65,57 @@ pub fn pill_toggle(
     } else {
         p.muted
     };
-    let btn = egui::Button::new(RichText::new(label).size(11.0).strong().color(fg))
-        .fill(fill)
-        .stroke(Stroke::new(1.0, if active { active_bg } else { p.line }))
-        .corner_radius(CornerRadius::same(6))
-        .min_size(Vec2::new(22.0, 20.0));
-    ui.add(btn).on_hover_text(tip)
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = Vec2::new(4.0, 2.0);
+        ui.spacing_mut().interact_size = Vec2::new(22.0, 20.0);
+        let btn = egui::Button::new(RichText::new(label).size(11.0).strong().color(fg))
+            .fill(fill)
+            .stroke(Stroke::new(1.0, if active { active_bg } else { p.line }))
+            .corner_radius(CornerRadius::same(6))
+            .min_size(Vec2::new(22.0, 20.0));
+        ui.add(btn).on_hover_text(tip)
+    })
+    .inner
+}
+
+pub fn play_pause_button(
+    ui: &mut Ui,
+    playing: bool,
+    tip: &str,
+    side: f32,
+    p: &Palette,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let fill = if resp.hovered() {
+            kit::mix(p.accent_bg, p.fg, 0.12)
+        } else {
+            p.accent_bg
+        };
+        let c = rect.center();
+        painter.circle_filled(c, side / 2.0, fill);
+        if playing {
+            let bar_w = side * 0.13;
+            let bar_h = side * 0.40;
+            let gap = side * 0.11;
+            let y0 = c.y - bar_h * 0.5;
+            let left = Rect::from_min_size(egui::pos2(c.x - gap * 0.5 - bar_w, y0), Vec2::new(bar_w, bar_h));
+            let right = Rect::from_min_size(egui::pos2(c.x + gap * 0.5, y0), Vec2::new(bar_w, bar_h));
+            painter.rect_filled(left, CornerRadius::same(2), p.accent_fg);
+            painter.rect_filled(right, CornerRadius::same(2), p.accent_fg);
+        } else {
+            let cx = c.x + side * 0.045;
+            let r = side * 0.25;
+            let tri = vec![
+                egui::pos2(cx - r * 0.72, c.y - r * 0.90),
+                egui::pos2(cx + r * 1.02, c.y),
+                egui::pos2(cx - r * 0.72, c.y + r * 0.90),
+            ];
+            painter.add(egui::Shape::convex_polygon(tri, p.accent_fg, Stroke::NONE));
+        }
+    }
+    resp.on_hover_text(tip)
 }
 
 pub fn draw_stereo_meter(ui: &mut Ui, rect: Rect, left: f32, right: f32, p: &Palette) {
@@ -140,13 +185,22 @@ pub fn toggle_chip(ui: &mut Ui, icon: &str, label: &str, on: bool, tip: &str, p:
     } else {
         format!("{icon} {label}")
     };
-    let min_w = if label.is_empty() { 28.0 } else { 0.0 };
-    let b = egui::Button::new(RichText::new(text).size(12.5).color(text_col))
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(CornerRadius::same(8))
-        .min_size(Vec2::new(min_w, 28.0));
-    ui.add(b).on_hover_text(tip)
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = if label.is_empty() {
+            Vec2::new(5.0, 3.0)
+        } else {
+            Vec2::new(8.0, 3.0)
+        };
+        ui.spacing_mut().interact_size.y = 26.0;
+        let min_w = if label.is_empty() { 26.0 } else { 0.0 };
+        let b = egui::Button::new(RichText::new(text).size(12.5).color(text_col))
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(CornerRadius::same(8))
+            .min_size(Vec2::new(min_w, 26.0));
+        ui.add(b).on_hover_text(tip)
+    })
+    .inner
 }
 
 pub fn step_pad(

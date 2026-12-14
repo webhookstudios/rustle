@@ -89,6 +89,7 @@ pub struct SongRenderer {
     click: ClickVoice,
     master_peak_l: f32,
     master_peak_r: f32,
+    preview_offs: Vec<(Option<u64>, u8, usize)>,
 }
 
 impl SongRenderer {
@@ -114,6 +115,7 @@ impl SongRenderer {
             click: ClickVoice::default(),
             master_peak_l: 0.0,
             master_peak_r: 0.0,
+            preview_offs: Vec::new(),
         };
         renderer.sync_song(song);
         renderer
@@ -238,6 +240,11 @@ impl SongRenderer {
         self.count_in_beats_left = 0.0;
         self.playhead_beat = 0.0;
         self.release_timeline_notes();
+        self.preview_offs.clear();
+        self.live_synth.all_notes_off();
+        for st in self.track_states.values_mut() {
+            st.synth.all_notes_off();
+        }
     }
 
     pub fn seek_beat(&mut self, beat: f64) {
@@ -288,6 +295,14 @@ impl SongRenderer {
             st.synth.note_off(pitch);
         }
         self.live_synth.note_off(pitch);
+    }
+
+    pub fn preview_note(&mut self, track_id: Option<u64>, pitch: u8, velocity: u8, duration_secs: f32) {
+        self.live_note_on(track_id, pitch, velocity);
+        self.preview_offs
+            .retain(|&(tid, p, _)| !(tid == track_id && p == pitch));
+        let frames = ((duration_secs.clamp(0.05, 2.0) * self.sample_rate as f32) as usize).max(1);
+        self.preview_offs.push((track_id, pitch, frames));
     }
 
     pub fn audition_drum(&mut self, kit: DrumKit, voice: usize, velocity: u8) {
@@ -357,6 +372,21 @@ impl SongRenderer {
         let frames = out.len() / 2;
         if frames == 0 {
             return;
+        }
+        if !self.preview_offs.is_empty() {
+            let mut expired = Vec::new();
+            self.preview_offs.retain_mut(|(tid, pitch, rem)| {
+                if *rem <= frames {
+                    expired.push((*tid, *pitch));
+                    false
+                } else {
+                    *rem -= frames;
+                    true
+                }
+            });
+            for (tid, pitch) in expired {
+                self.live_note_off(tid, pitch);
+            }
         }
         // Decay peak meters smoothly per block.
         let decay = 0.86f32;

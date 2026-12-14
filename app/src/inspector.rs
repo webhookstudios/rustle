@@ -9,7 +9,11 @@ use crate::theme_ext::{draw_mono_meter, toggle_chip, track_color};
 
 pub fn draw(ui: &mut Ui, st: &mut StudioState) {
     let p = kit::palette(ui.ctx());
-    ui.spacing_mut().slider_width = 110.0;
+    ui.set_max_width(ui.available_width());
+    ui.spacing_mut().interact_size.y = 18.0;
+    ui.spacing_mut().slider_rail_height = 4.0;
+    ui.spacing_mut().button_padding = Vec2::new(7.0, 2.0);
+    ui.spacing_mut().slider_width = 104.0;
     ui.add_space(4.0);
     ui.label(kit::display("Sound", 18.0));
 
@@ -37,146 +41,150 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
     });
     ui.add_space(4.0);
 
-    ScrollArea::vertical().id_salt("inspector-scroll").show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 8.0;
+    ScrollArea::vertical()
+        .id_salt("inspector-scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
 
-        // Preset / SoundFont / Audio Input card
-        kit::card(ui).inner_margin(Margin::same(10)).show(ui, |ui| {
-            match t_kind {
-                TrackKind::Instrument => {
-                    ui.label(RichText::new("Instrument").small().color(p.muted));
-                    egui::ComboBox::from_id_salt("insp-inst")
-                        .width(205.0)
-                        .selected_text(inst.label())
-                        .show_ui(ui, |ui| {
-                            for preset in InstrumentPreset::ALL {
-                                if ui.selectable_label(inst == preset, preset.label()).clicked() {
-                                    st.actions.push(AppAction::SetTrackInstrument(tid, preset));
+            // Preset / SoundFont / Audio Input card
+            kit::card(ui).inner_margin(Margin::same(10)).show(ui, |ui| {
+                let card_w = (ui.available_width() - 2.0).max(160.0);
+                match t_kind {
+                    TrackKind::Instrument => {
+                        ui.label(RichText::new("Instrument").small().color(p.muted));
+                        egui::ComboBox::from_id_salt("insp-inst")
+                            .width(card_w)
+                            .selected_text(inst.label())
+                            .show_ui(ui, |ui| {
+                                for preset in InstrumentPreset::ALL {
+                                    if ui.selectable_label(inst == preset, preset.label()).clicked() {
+                                        st.actions.push(AppAction::SetTrackInstrument(tid, preset));
+                                    }
                                 }
-                            }
-                        });
-                    ui.add_space(6.0);
-                    ui.label(RichText::new("SoundFont (.sf2)").small().color(p.muted));
-                    if let Some(bank) = sf_id.and_then(|id| st.song.soundfonts.get(&id)).cloned() {
-                        ui.label(RichText::new(&bank.name).strong().small());
-                        if !bank.presets.is_empty() {
-                            if bank.presets.len() > 16 {
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut st.sf2_search)
-                                        .desired_width(205.0)
-                                        .hint_text("Filter presets…"),
-                                );
-                            }
-                            let q = st.sf2_search.trim().to_ascii_lowercase();
-                            let cur_label = sf_preset
-                                .and_then(|pi| bank.presets.get(pi))
-                                .map(|pr| format!("{:03}:{:03} {}", pr.bank, pr.program, pr.name))
-                                .unwrap_or_else(|| "Select Preset".to_string());
-                            egui::ComboBox::from_id_salt("insp-sf2-preset")
-                                .width(205.0)
-                                .selected_text(cur_label)
-                                .show_ui(ui, |ui| {
-                                    for (pi, pr) in bank.presets.iter().enumerate() {
-                                        let label = format!("{:03}:{:03} {}", pr.bank, pr.program, pr.name);
-                                        if !q.is_empty() && !label.to_ascii_lowercase().contains(&q) {
-                                            continue;
+                            });
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("SoundFont (.sf2)").small().color(p.muted));
+                        if let Some(bank) = sf_id.and_then(|id| st.song.soundfonts.get(&id)).cloned() {
+                            ui.label(RichText::new(&bank.name).strong().small());
+                            if !bank.presets.is_empty() {
+                                if bank.presets.len() > 16 {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut st.sf2_search)
+                                            .desired_width(card_w)
+                                            .hint_text("Filter presets…"),
+                                    );
+                                }
+                                let q = st.sf2_search.trim().to_ascii_lowercase();
+                                let cur_label = sf_preset
+                                    .and_then(|pi| bank.presets.get(pi))
+                                    .map(|pr| format!("{:03}:{:03} {}", pr.bank, pr.program, pr.name))
+                                    .unwrap_or_else(|| "Select Preset".to_string());
+                                egui::ComboBox::from_id_salt("insp-sf2-preset")
+                                    .width(card_w)
+                                    .selected_text(cur_label)
+                                    .show_ui(ui, |ui| {
+                                        for (pi, pr) in bank.presets.iter().enumerate() {
+                                            let label = format!("{:03}:{:03} {}", pr.bank, pr.program, pr.name);
+                                            if !q.is_empty() && !label.to_ascii_lowercase().contains(&q) {
+                                                continue;
+                                            }
+                                            if ui.selectable_label(sf_preset == Some(pi), label).clicked() {
+                                                sf_preset = Some(pi);
+                                                if let Some(t) = st.song.find_track_mut(tid) {
+                                                    t.soundfont_preset = Some(pi);
+                                                    t.soundfont_zone = None;
+                                                }
+                                                st.actions.push(AppAction::SyncAudio);
+                                            }
                                         }
-                                        if ui.selectable_label(sf_preset == Some(pi), label).clicked() {
-                                            sf_preset = Some(pi);
+                                    });
+                            } else {
+                                let zone_name = sf_zone
+                                    .and_then(|zi| bank.zones.get(zi))
+                                    .map(|z| z.name.as_str())
+                                    .unwrap_or("Auto Key Map");
+                                let zones: Vec<(usize, String)> = bank
+                                    .zones
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, z)| (i, z.name.clone()))
+                                    .collect();
+                                egui::ComboBox::from_id_salt("insp-sf2-zone")
+                                    .width(card_w)
+                                    .selected_text(zone_name)
+                                    .show_ui(ui, |ui| {
+                                        if ui.selectable_label(sf_zone.is_none(), "Auto Key Map").clicked() {
+                                            sf_zone = None;
                                             if let Some(t) = st.song.find_track_mut(tid) {
-                                                t.soundfont_preset = Some(pi);
                                                 t.soundfont_zone = None;
                                             }
                                             st.actions.push(AppAction::SyncAudio);
                                         }
-                                    }
-                                });
-                        } else {
-                            let zone_name = sf_zone
-                                .and_then(|zi| bank.zones.get(zi))
-                                .map(|z| z.name.as_str())
-                                .unwrap_or("Auto Key Map");
-                            let zones: Vec<(usize, String)> = bank
-                                .zones
-                                .iter()
-                                .enumerate()
-                                .map(|(i, z)| (i, z.name.clone()))
-                                .collect();
-                            egui::ComboBox::from_id_salt("insp-sf2-zone")
-                                .width(205.0)
-                                .selected_text(zone_name)
-                                .show_ui(ui, |ui| {
-                                    if ui.selectable_label(sf_zone.is_none(), "Auto Key Map").clicked() {
-                                        sf_zone = None;
-                                        if let Some(t) = st.song.find_track_mut(tid) {
-                                            t.soundfont_zone = None;
-                                        }
-                                        st.actions.push(AppAction::SyncAudio);
-                                    }
-                                    for (zi, zname) in zones {
-                                        if ui.selectable_label(sf_zone == Some(zi), zname).clicked() {
-                                            sf_zone = Some(zi);
-                                            if let Some(t) = st.song.find_track_mut(tid) {
-                                                t.soundfont_zone = Some(zi);
+                                        for (zi, zname) in zones {
+                                            if ui.selectable_label(sf_zone == Some(zi), zname).clicked() {
+                                                sf_zone = Some(zi);
+                                                if let Some(t) = st.song.find_track_mut(tid) {
+                                                    t.soundfont_zone = Some(zi);
+                                                }
+                                                st.actions.push(AppAction::SyncAudio);
                                             }
-                                            st.actions.push(AppAction::SyncAudio);
                                         }
-                                    }
-                                });
+                                    });
+                            }
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Load .sf2…").clicked() {
+                                    st.actions.push(AppAction::LoadSoundFontDialog(tid));
+                                }
+                                if ui.small_button("Use Built-In").clicked() {
+                                    st.actions.push(AppAction::ClearSoundFont(tid));
+                                }
+                            });
+                        } else if ui
+                            .button(format!("{}  Load SoundFont (.sf2)…", icons::FOLDER_OPEN))
+                            .clicked()
+                        {
+                            st.actions.push(AppAction::LoadSoundFontDialog(tid));
                         }
-                        ui.horizontal(|ui| {
-                            if ui.small_button("Load .sf2…").clicked() {
-                                st.actions.push(AppAction::LoadSoundFontDialog(tid));
-                            }
-                            if ui.small_button("Use Built-In").clicked() {
-                                st.actions.push(AppAction::ClearSoundFont(tid));
-                            }
-                        });
-                    } else if ui
-                        .button(format!("{}  Load SoundFont (.sf2)…", icons::FOLDER_OPEN))
-                        .clicked()
-                    {
-                        st.actions.push(AppAction::LoadSoundFontDialog(tid));
                     }
-                }
-                TrackKind::Drums => {
-                    ui.label(RichText::new("Drum Kit").small().color(p.muted));
-                    egui::ComboBox::from_id_salt("insp-kit")
-                        .width(205.0)
-                        .selected_text(kit_sel.label())
-                        .show_ui(ui, |ui| {
-                            for k in DrumKit::ALL {
-                                if ui.selectable_label(kit_sel == k, k.label()).clicked() {
-                                    st.actions.push(AppAction::SetTrackDrumKit(tid, k));
+                    TrackKind::Drums => {
+                        ui.label(RichText::new("Drum Kit").small().color(p.muted));
+                        egui::ComboBox::from_id_salt("insp-kit")
+                            .width(card_w)
+                            .selected_text(kit_sel.label())
+                            .show_ui(ui, |ui| {
+                                for k in DrumKit::ALL {
+                                    if ui.selectable_label(kit_sel == k, k.label()).clicked() {
+                                        st.actions.push(AppAction::SetTrackDrumKit(tid, k));
+                                    }
                                 }
-                            }
-                        });
-                }
-                TrackKind::Audio => {
-                    ui.label(RichText::new("Microphone & Audio").small().color(p.muted));
-                    let cur_dev = st
-                        .engine
-                        .input_device_name
-                        .as_deref()
-                        .unwrap_or("No microphone detected")
-                        .to_string();
-                    let devs = st.input_devices.clone();
-                    egui::ComboBox::from_id_salt("insp-mic-dev")
-                        .width(205.0)
-                        .selected_text(&cur_dev)
-                        .show_ui(ui, |ui| {
-                            if ui.selectable_label(st.settings.preferred_input_device.is_none(), "System Default").clicked() {
-                                st.actions.push(AppAction::SelectInputDevice(None));
-                            }
-                            for d in devs {
-                                let on = st.settings.preferred_input_device.as_deref() == Some(d.as_str());
-                                if ui.selectable_label(on, &d).clicked() {
-                                    st.actions.push(AppAction::SelectInputDevice(Some(d)));
+                            });
+                    }
+                    TrackKind::Audio => {
+                        ui.label(RichText::new("Microphone & Audio").small().color(p.muted));
+                        let cur_dev = st
+                            .engine
+                            .input_device_name
+                            .as_deref()
+                            .unwrap_or("No microphone detected")
+                            .to_string();
+                        let devs = st.input_devices.clone();
+                        egui::ComboBox::from_id_salt("insp-mic-dev")
+                            .width(card_w)
+                            .selected_text(&cur_dev)
+                            .show_ui(ui, |ui| {
+                                if ui.selectable_label(st.settings.preferred_input_device.is_none(), "System Default").clicked() {
+                                    st.actions.push(AppAction::SelectInputDevice(None));
                                 }
-                            }
-                        });
-                    let (m_rect, _) =
-                        ui.allocate_exact_size(egui::Vec2::new(205.0, 10.0), egui::Sense::hover());
+                                for d in devs {
+                                    let on = st.settings.preferred_input_device.as_deref() == Some(d.as_str());
+                                    if ui.selectable_label(on, &d).clicked() {
+                                        st.actions.push(AppAction::SelectInputDevice(Some(d)));
+                                    }
+                                }
+                            });
+                        let (m_rect, _) =
+                            ui.allocate_exact_size(egui::Vec2::new(card_w, 10.0), egui::Sense::hover());
                     draw_mono_meter(ui, m_rect, st.engine.mic_peak, &p);
                     ui.horizontal(|ui| {
                         if toggle_chip(
@@ -362,6 +370,9 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
 fn slider_row(ui: &mut Ui, label: &str, val: &mut f32, range: std::ops::RangeInclusive<f32>) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
+        ui.spacing_mut().interact_size.y = 15.0;
+        ui.spacing_mut().slider_rail_height = 4.0;
+        ui.spacing_mut().slider_width = 104.0;
         ui.label(RichText::new(label).small());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
@@ -388,6 +399,10 @@ fn slider_row_suffix(
 ) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
+        ui.spacing_mut().interact_size.y = 15.0;
+        ui.spacing_mut().slider_rail_height = 4.0;
+        ui.spacing_mut().button_padding = Vec2::new(5.0, 1.0);
+        ui.spacing_mut().slider_width = 86.0;
         ui.label(RichText::new(label).small());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui

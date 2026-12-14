@@ -29,112 +29,135 @@ pub const KEY_MAP: &[(Key, i32, &str)] = &[
 
 pub fn draw(ui: &mut Ui, st: &mut StudioState) {
     let p = kit::palette(ui.ctx());
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        ui.label(kit::display("Keyboard", 14.5));
-        if kit::icon_button_sized(
-            ui,
-            icons::CARET_LEFT,
-            "Octave down (Z)",
-            14.0,
-            st.piano_octave > 1,
-            Some("lowest octave reached"),
-        )
-        .clicked()
-        {
-            st.piano_octave = (st.piano_octave - 1).max(1);
-        }
-        ui.label(RichText::new(format!("Octave C{}", st.piano_octave)).small());
-        if kit::icon_button_sized(
-            ui,
-            icons::CARET_RIGHT,
-            "Octave up (X)",
-            14.0,
-            st.piano_octave < 6,
-            Some("highest octave reached"),
-        )
-        .clicked()
-        {
-            st.piano_octave = (st.piano_octave + 1).min(6);
-        }
+    let avail_w = ui.available_width();
+    let row_h = 28.0;
+    let show_keys_hint = avail_w >= 860.0;
+    let chords_lbl = if avail_w < 860.0 { "Chords" } else { "Smart Chords" };
 
-        ui.separator();
-        ui.label(RichText::new("Velocity").small().color(p.muted));
-        let mut vel = st.play_velocity as i32;
-        if ui.add(egui::Slider::new(&mut vel, 20..=127)).changed() {
-            st.play_velocity = vel as u8;
-        }
-        ui.separator();
-        if toggle_chip(
-            ui,
-            icons::MUSIC_NOTES,
-            "Smart Chords",
-            st.settings.smart_chords,
-            "Play full in-key chords from a single key",
-            &p,
-        )
-        .clicked()
-        {
-            st.settings.smart_chords = !st.settings.smart_chords;
-            st.settings.save(&st.settings_path);
-        }
-        if st.settings.smart_chords {
-            let lbl = if st.settings.smart_chords_7th { "7th" } else { "Triad" };
-            if ui
-                .button(lbl)
-                .on_hover_text("Switch between 3-note triads and 4-note 7th chords")
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.allocate_ui_with_layout(
+            Vec2::new((avail_w - 36.0).max(200.0), row_h),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.spacing_mut().interact_size.y = 15.0;
+                ui.spacing_mut().slider_rail_height = 4.0;
+                ui.spacing_mut().slider_width = 74.0;
+                ui.spacing_mut().button_padding = Vec2::new(5.0, 2.0);
+
+                ui.label(kit::display("Keyboard", 14.5));
+                if kit::icon_button_sized(
+                    ui,
+                    icons::CARET_LEFT,
+                    "Octave down (Z)",
+                    14.0,
+                    st.piano_octave > 1,
+                    Some("lowest octave reached"),
+                )
                 .clicked()
-            {
-                st.settings.smart_chords_7th = !st.settings.smart_chords_7th;
-                st.settings.save(&st.settings_path);
-            }
-        }
-        ui.label(
-            RichText::new("Keys A–P")
-                .small()
-                .color(p.muted),
-        );
-        ui.separator();
-        ui.label(RichText::new("MIDI In").small().color(p.muted));
-        let midi_label = st
-            .selected_midi_device
-            .as_deref()
-            .unwrap_or("Typing Only");
-        let midi_ports = st.midi_devices.clone();
-        egui::ComboBox::from_id_salt("kb-midi-in")
-            .width(130.0)
-            .selected_text(midi_label)
-            .show_ui(ui, |ui| {
-                if ui
-                    .selectable_label(st.selected_midi_device.is_none(), "Typing Only")
-                    .clicked()
                 {
-                    st.actions.push(AppAction::SelectMidiDevice(None));
+                    st.piano_octave = (st.piano_octave - 1).max(1);
                 }
-                for port in midi_ports {
-                    let on = st.selected_midi_device.as_deref() == Some(port.as_str());
-                    if ui.selectable_label(on, &port).clicked() {
-                        st.actions.push(AppAction::SelectMidiDevice(Some(port)));
+                ui.label(RichText::new(format!("C{}", st.piano_octave)).small())
+                    .on_hover_text(format!("Octave C{} (Z / X)", st.piano_octave));
+                if kit::icon_button_sized(
+                    ui,
+                    icons::CARET_RIGHT,
+                    "Octave up (X)",
+                    14.0,
+                    st.piano_octave < 6,
+                    Some("highest octave reached"),
+                )
+                .clicked()
+                {
+                    st.piano_octave = (st.piano_octave + 1).min(6);
+                }
+
+                ui.separator();
+                ui.label(RichText::new("Vel").small().color(p.muted))
+                    .on_hover_text("Play velocity");
+                let mut vel = st.play_velocity as i32;
+                if ui.add(egui::Slider::new(&mut vel, 20..=127)).changed() {
+                    st.play_velocity = vel as u8;
+                }
+                ui.separator();
+                if toggle_chip(
+                    ui,
+                    icons::MUSIC_NOTES,
+                    chords_lbl,
+                    st.settings.smart_chords,
+                    "Play full in-key chords from a single key",
+                    &p,
+                )
+                .clicked()
+                {
+                    st.settings.smart_chords = !st.settings.smart_chords;
+                    st.settings.save(&st.settings_path);
+                }
+                if st.settings.smart_chords {
+                    let lbl = if st.settings.smart_chords_7th { "7th" } else { "Triad" };
+                    if ui
+                        .button(lbl)
+                        .on_hover_text("Switch between 3-note triads and 4-note 7th chords")
+                        .clicked()
+                    {
+                        st.settings.smart_chords_7th = !st.settings.smart_chords_7th;
+                        st.settings.save(&st.settings_path);
                     }
                 }
-            });
-        if kit::icon_button_sized(
-            ui,
-            icons::ARROWS_CLOCKWISE,
-            "Scan connected MIDI keyboards",
-            14.0,
-            true,
-            None,
-        )
-        .clicked()
-        {
-            st.actions.push(AppAction::RefreshMidiDevices);
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if kit::icon_button(ui, icons::CARET_DOWN, "Hide keyboard").clicked() {
-                st.settings.show_keyboard = false;
-            }
-        });
+                if show_keys_hint {
+                    ui.label(RichText::new("Keys A–P").small().color(p.muted));
+                }
+                ui.separator();
+                ui.label(RichText::new("MIDI").small().color(p.muted))
+                    .on_hover_text("Hardware MIDI keyboard input");
+                let midi_label = st
+                    .selected_midi_device
+                    .as_deref()
+                    .unwrap_or("Typing Only");
+                let midi_ports = st.midi_devices.clone();
+                egui::ComboBox::from_id_salt("kb-midi-in")
+                    .width(104.0)
+                    .selected_text(midi_label)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(st.selected_midi_device.is_none(), "Typing Only")
+                            .clicked()
+                        {
+                            st.actions.push(AppAction::SelectMidiDevice(None));
+                        }
+                        for port in midi_ports {
+                            let on = st.selected_midi_device.as_deref() == Some(port.as_str());
+                            if ui.selectable_label(on, &port).clicked() {
+                                st.actions.push(AppAction::SelectMidiDevice(Some(port)));
+                            }
+                        }
+                    });
+                if kit::icon_button_sized(
+                    ui,
+                    icons::ARROWS_CLOCKWISE,
+                    "Scan connected MIDI keyboards",
+                    14.0,
+                    true,
+                    None,
+                )
+                .clicked()
+                {
+                    st.actions.push(AppAction::RefreshMidiDevices);
+                }
+            },
+        );
+        ui.allocate_ui_with_layout(
+            Vec2::new(32.0, row_h),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                if kit::icon_button(ui, icons::CARET_DOWN, "Hide keyboard").clicked() {
+                    st.settings.show_keyboard = false;
+                }
+            },
+        );
     });
 
     ui.add_space(4.0);
@@ -155,7 +178,7 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
         (15, 27),
     ];
 
-    let kb_h = 84.0;
+    let kb_h = 80.0;
     let (kb_rect, kb_resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), kb_h), Sense::click_and_drag());
     let painter = ui.painter();

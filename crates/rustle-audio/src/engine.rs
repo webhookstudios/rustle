@@ -233,6 +233,12 @@ impl AudioEngine {
         }
     }
 
+    pub fn preview_note(&self, track_id: Option<u64>, pitch: u8, velocity: u8, duration_secs: f32) {
+        if let Ok(mut r) = self.renderer.lock() {
+            r.preview_note(track_id, pitch, velocity, duration_secs);
+        }
+    }
+
     pub fn audition_drum(&self, kit: DrumKit, voice: usize, velocity: u8) {
         if let Ok(mut r) = self.renderer.lock() {
             r.audition_drum(kit, voice, velocity);

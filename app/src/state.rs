@@ -137,6 +137,16 @@ pub enum AppAction {
     LiveNoteOff {
         pitch: u8,
     },
+    PreviewNote {
+        pitch: u8,
+        velocity: u8,
+        duration_secs: f32,
+    },
+    DeleteSelectedNotes,
+    ClearMidiClip {
+        track_id: u64,
+        clip_id: u64,
+    },
     SelectInputDevice(Option<String>),
     SetInputMonitoring(bool),
     SelectMidiDevice(Option<String>),

@@ -125,6 +125,12 @@ fn undo_redo_history_and_clip_ops() {
 
 #[test]
 fn loop_library_transposes_across_keys() {
+    let all = loops::library();
+    assert!(all.len() >= 50, "expected >= 50 loops, got {}", all.len());
+    let mut ids = std::collections::HashSet::new();
+    for item in &all {
+        assert!(ids.insert(item.id), "duplicate loop id: {}", item.id);
+    }
     let item = loops::find_by_id("melody-lead-hook").expect("loop exists");
     let c_clip = item.to_clip(0.0, 0, 4.0);
     let d_clip = item.to_clip(0.0, 2, 4.0);

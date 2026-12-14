@@ -86,133 +86,145 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
                         .inner_margin(Margin::same(10));
 
                     strip_frame.show(ui, |ui| {
-                        ui.set_width(136.0);
-                        ui.set_min_height((ui.available_height() - 18.0).max(320.0));
+                        ui.vertical(|ui| {
+                            ui.set_width(136.0);
+                            ui.set_min_height((ui.available_height() - 18.0).max(320.0));
+                            ui.spacing_mut().interact_size = Vec2::new(15.0, 15.0);
+                            ui.spacing_mut().slider_rail_height = 4.0;
+                            ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
 
-                        // Top colored bar
-                        let (bar_r, _) = ui.allocate_exact_size(Vec2::new(136.0, 5.0), Sense::hover());
-                        ui.painter().rect_filled(bar_r, CornerRadius::same(3), t_col);
-                        ui.add_space(4.0);
+                            // Top colored bar
+                            let (bar_r, _) = ui.allocate_exact_size(Vec2::new(136.0, 5.0), Sense::hover());
+                            ui.painter().rect_filled(bar_r, CornerRadius::same(3), t_col);
+                            ui.add_space(4.0);
 
-                        // Title & preset
-                        let kind_icon = match kind {
-                            TrackKind::Drums => icons::DISC,
-                            TrackKind::Instrument => icons::PIANO_KEYS,
-                            TrackKind::Audio => icons::MICROPHONE,
-                        };
-                        let hdr = ui.horizontal(|ui| {
-                            ui.label(RichText::new(kind_icon).size(14.0).color(t_col));
-                            ui.add(egui::Label::new(RichText::new(&name).strong().size(13.0)).truncate());
-                        });
-                        if hdr.response.interact(Sense::click()).clicked() {
-                            st.select_track(tid);
-                        }
-                        ui.label(RichText::new(preset).small().color(p.muted));
-                        ui.add_space(6.0);
-
-                        // M / S / R pills
-                        ui.horizontal(|ui| {
-                            if pill_toggle(ui, "M", mute, Color32::from_rgb(0x47, 0x7A, 0xA8), "Mute", &p).clicked() {
-                                mute = !mute;
-                                st.push_undo("Toggle Mute");
-                                if let Some(t) = st.song.find_track_mut(tid) {
-                                    t.mute = mute;
-                                }
-                                st.actions.push(AppAction::SyncAudio);
+                            // Title & preset
+                            let kind_icon = match kind {
+                                TrackKind::Drums => icons::DISC,
+                                TrackKind::Instrument => icons::PIANO_KEYS,
+                                TrackKind::Audio => icons::MICROPHONE,
+                            };
+                            let hdr = ui.horizontal(|ui| {
+                                ui.label(RichText::new(kind_icon).size(14.0).color(t_col));
+                                ui.add(egui::Label::new(RichText::new(&name).strong().size(13.0)).truncate());
+                            });
+                            if hdr.response.interact(Sense::click()).clicked() {
+                                st.select_track(tid);
                             }
-                            if pill_toggle(ui, "S", solo, Color32::from_rgb(0xC9, 0x8B, 0x2E), "Solo", &p).clicked() {
-                                solo = !solo;
-                                st.push_undo("Toggle Solo");
-                                if let Some(t) = st.song.find_track_mut(tid) {
-                                    t.solo = solo;
+                            ui.add(egui::Label::new(RichText::new(preset).small().color(p.muted)).truncate());
+                            ui.add_space(6.0);
+
+                            // M / S / R pills
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 3.0;
+                                if pill_toggle(ui, "M", mute, Color32::from_rgb(0x47, 0x7A, 0xA8), "Mute", &p).clicked() {
+                                    mute = !mute;
+                                    st.push_undo("Toggle Mute");
+                                    if let Some(t) = st.song.find_track_mut(tid) {
+                                        t.mute = mute;
+                                    }
+                                    st.actions.push(AppAction::SyncAudio);
                                 }
-                                st.actions.push(AppAction::SyncAudio);
-                            }
-                            if pill_toggle(ui, "R", armed, Color32::from_rgb(0xD9, 0x45, 0x45), "Record Arm", &p).clicked() {
-                                armed = !armed;
-                                st.push_undo("Toggle Record Arm");
-                                for t in &mut st.song.tracks {
-                                    if t.id == tid {
-                                        t.armed = armed;
-                                    } else if armed {
-                                        t.armed = false;
+                                if pill_toggle(ui, "S", solo, Color32::from_rgb(0xC9, 0x8B, 0x2E), "Solo", &p).clicked() {
+                                    solo = !solo;
+                                    st.push_undo("Toggle Solo");
+                                    if let Some(t) = st.song.find_track_mut(tid) {
+                                        t.solo = solo;
+                                    }
+                                    st.actions.push(AppAction::SyncAudio);
+                                }
+                                if pill_toggle(ui, "R", armed, Color32::from_rgb(0xD9, 0x45, 0x45), "Record Arm", &p).clicked() {
+                                    armed = !armed;
+                                    st.push_undo("Toggle Record Arm");
+                                    for t in &mut st.song.tracks {
+                                        if t.id == tid {
+                                            t.armed = armed;
+                                        } else if armed {
+                                            t.armed = false;
+                                        }
                                     }
                                 }
-                            }
-                            if has_auto {
-                                kit::badge(ui, "A");
-                            }
-                        });
-                        ui.add_space(8.0);
+                                if has_auto {
+                                    kit::badge(ui, "A");
+                                }
+                            });
+                            ui.add_space(8.0);
 
-                        // Vertical fader + live meter side-by-side
-                        let fader_h = (ui.available_height() - 130.0).clamp(110.0, 220.0);
-                        ui.horizontal(|ui| {
-                            ui.add_space(28.0);
-                            let old_v = vol;
-                            let fader = egui::Slider::new(&mut vol, 0.0..=1.2)
-                                .vertical()
-                                .show_value(false)
-                                .trailing_fill(true);
-                            ui.spacing_mut().slider_width = fader_h;
-                            let resp = ui.add(fader).on_hover_text(format!("{}%", (vol * 100.0).round()));
-                            if (vol - old_v).abs() > 0.004 || resp.drag_stopped() {
-                                if let Some(t) = st.song.find_track_mut(tid) {
-                                    t.volume = vol;
+                            // Vertical fader + live meter side-by-side
+                            let fader_h = (ui.available_height() - 150.0).clamp(100.0, 190.0);
+                            ui.horizontal(|ui| {
+                                ui.add_space(28.0);
+                                let old_v = vol;
+                                let fader = egui::Slider::new(&mut vol, 0.0..=1.2)
+                                    .vertical()
+                                    .show_value(false)
+                                    .trailing_fill(true);
+                                ui.spacing_mut().slider_width = fader_h;
+                                let resp = ui.add(fader).on_hover_text(format!("{}%", (vol * 100.0).round()));
+                                if (vol - old_v).abs() > 0.004 || resp.drag_stopped() {
+                                    if let Some(t) = st.song.find_track_mut(tid) {
+                                        t.volume = vol;
+                                    }
+                                    st.dirty = true;
+                                    st.actions.push(AppAction::SyncAudio);
                                 }
-                                st.dirty = true;
-                                st.actions.push(AppAction::SyncAudio);
-                            }
-                            ui.add_space(10.0);
-                            let (m_rect, _) = ui.allocate_exact_size(Vec2::new(14.0, fader_h), Sense::hover());
-                            draw_vertical_meter(ui, m_rect, peak, &p);
-                        });
+                                ui.add_space(10.0);
+                                let (m_rect, _) = ui.allocate_exact_size(Vec2::new(14.0, fader_h), Sense::hover());
+                                draw_vertical_meter(ui, m_rect, peak, &p);
+                            });
 
-                        ui.centered_and_justified(|ui| {
-                            ui.label(RichText::new(format!("{}%", (vol * 100.0).round())).small().monospace());
-                        });
-                        ui.add_space(4.0);
+                            ui.with_layout(Layout::top_down(Align::Center), |ui| {
+                                ui.label(RichText::new(format!("{}%", (vol * 100.0).round())).small().monospace());
+                            });
+                            ui.add_space(4.0);
 
-                        // Pan & sends
-                        ui.spacing_mut().slider_width = 74.0;
-                        let old_p = pan;
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Pan").small().color(p.muted));
-                            if ui.add(egui::Slider::new(&mut pan, -1.0..=1.0).show_value(false)).changed()
-                                && (pan - old_p).abs() > 0.005
-                            {
-                                if let Some(t) = st.song.find_track_mut(tid) {
-                                    t.pan = pan;
-                                }
-                                st.dirty = true;
-                                st.actions.push(AppAction::SyncAudio);
-                            }
-                        });
-                        let old_r = rev;
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Rev").small().color(p.muted));
-                            if ui.add(egui::Slider::new(&mut rev, 0.0..=1.0).show_value(false)).changed()
-                                && (rev - old_r).abs() > 0.005
-                            {
-                                if let Some(t) = st.song.find_track_mut(tid) {
-                                    t.fx.reverb_send = rev;
-                                }
-                                st.dirty = true;
-                                st.actions.push(AppAction::SyncAudio);
-                            }
-                        });
-                        let old_d = delay;
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Echo").small().color(p.muted));
-                            if ui.add(egui::Slider::new(&mut delay, 0.0..=1.0).show_value(false)).changed()
-                                && (delay - old_d).abs() > 0.005
-                            {
-                                if let Some(t) = st.song.find_track_mut(tid) {
-                                    t.fx.delay_send = delay;
-                                }
-                                st.dirty = true;
-                                st.actions.push(AppAction::SyncAudio);
-                            }
+                            // Pan & sends
+                            ui.spacing_mut().slider_width = 74.0;
+                            let old_p = pan;
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Pan").small().color(p.muted));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.add(egui::Slider::new(&mut pan, -1.0..=1.0).show_value(false)).changed()
+                                        && (pan - old_p).abs() > 0.005
+                                    {
+                                        if let Some(t) = st.song.find_track_mut(tid) {
+                                            t.pan = pan;
+                                        }
+                                        st.dirty = true;
+                                        st.actions.push(AppAction::SyncAudio);
+                                    }
+                                });
+                            });
+                            let old_r = rev;
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Rev").small().color(p.muted));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.add(egui::Slider::new(&mut rev, 0.0..=1.0).show_value(false)).changed()
+                                        && (rev - old_r).abs() > 0.005
+                                    {
+                                        if let Some(t) = st.song.find_track_mut(tid) {
+                                            t.fx.reverb_send = rev;
+                                        }
+                                        st.dirty = true;
+                                        st.actions.push(AppAction::SyncAudio);
+                                    }
+                                });
+                            });
+                            let old_d = delay;
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Echo").small().color(p.muted));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.add(egui::Slider::new(&mut delay, 0.0..=1.0).show_value(false)).changed()
+                                        && (delay - old_d).abs() > 0.005
+                                    {
+                                        if let Some(t) = st.song.find_track_mut(tid) {
+                                            t.fx.delay_send = delay;
+                                        }
+                                        st.dirty = true;
+                                        st.actions.push(AppAction::SyncAudio);
+                                    }
+                                });
+                            });
                         });
                     });
                 }
@@ -225,92 +237,101 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
                     .inner_margin(Margin::same(10));
 
                 master_frame.show(ui, |ui| {
-                    ui.set_width(148.0);
-                    ui.set_min_height((ui.available_height() - 18.0).max(320.0));
-                    let (bar_r, _) = ui.allocate_exact_size(Vec2::new(148.0, 5.0), Sense::hover());
-                    ui.painter().rect_filled(bar_r, CornerRadius::same(3), p.accent_bg);
-                    ui.add_space(4.0);
-                    ui.label(kit::display("Master", 15.0));
-                    ui.label(RichText::new("Stereo Output").small().color(p.muted));
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if pill_toggle(
-                            ui,
-                            "Glue",
-                            st.song.master_glue,
-                            p.accent_bg,
-                            "Gentle stereo bus glue compression",
-                            &p,
-                        )
-                        .clicked()
-                        {
-                            st.push_undo("Toggle Master Glue");
-                            st.song.master_glue = !st.song.master_glue;
-                            st.actions.push(AppAction::SyncAudio);
-                        }
-                        if pill_toggle(
-                            ui,
-                            "Limit",
-                            st.song.master_limiter,
-                            Color32::from_rgb(0xC9, 0x8B, 0x2E),
-                            "Brickwall ceiling limiter to prevent clipping",
-                            &p,
-                        )
-                        .clicked()
-                        {
-                            st.push_undo("Toggle Master Limiter");
-                            st.song.master_limiter = !st.song.master_limiter;
-                            st.actions.push(AppAction::SyncAudio);
-                        }
-                    });
-                    ui.add_space(6.0);
+                    ui.vertical(|ui| {
+                        ui.set_width(148.0);
+                        ui.set_min_height((ui.available_height() - 18.0).max(320.0));
+                        ui.spacing_mut().interact_size = Vec2::new(15.0, 15.0);
+                        ui.spacing_mut().slider_rail_height = 4.0;
+                        ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
+                        let (bar_r, _) = ui.allocate_exact_size(Vec2::new(148.0, 5.0), Sense::hover());
+                        ui.painter().rect_filled(bar_r, CornerRadius::same(3), p.accent_bg);
+                        ui.add_space(4.0);
+                        ui.label(kit::display("Master", 15.0));
+                        ui.label(RichText::new("Stereo Output").small().color(p.muted));
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            if pill_toggle(
+                                ui,
+                                "Glue",
+                                st.song.master_glue,
+                                p.accent_bg,
+                                "Gentle stereo bus glue compression",
+                                &p,
+                            )
+                            .clicked()
+                            {
+                                st.push_undo("Toggle Master Glue");
+                                st.song.master_glue = !st.song.master_glue;
+                                st.actions.push(AppAction::SyncAudio);
+                            }
+                            if pill_toggle(
+                                ui,
+                                "Limit",
+                                st.song.master_limiter,
+                                Color32::from_rgb(0xC9, 0x8B, 0x2E),
+                                "Brickwall ceiling limiter to prevent clipping",
+                                &p,
+                            )
+                            .clicked()
+                            {
+                                st.push_undo("Toggle Master Limiter");
+                                st.song.master_limiter = !st.song.master_limiter;
+                                st.actions.push(AppAction::SyncAudio);
+                            }
+                        });
+                        ui.add_space(6.0);
 
-                    let fader_h = (ui.available_height() - 130.0).clamp(110.0, 220.0);
-                    let mut mv = st.song.master_volume;
-                    ui.horizontal(|ui| {
-                        ui.add_space(24.0);
-                        ui.spacing_mut().slider_width = fader_h;
-                        let resp = ui.add(
-                            egui::Slider::new(&mut mv, 0.0..=1.2)
-                                .vertical()
-                                .show_value(false)
-                                .trailing_fill(true),
-                        );
-                        if (mv - st.song.master_volume).abs() > 0.004 || resp.drag_stopped() {
-                            st.song.master_volume = mv;
-                            st.dirty = true;
-                            st.actions.push(AppAction::SyncAudio);
-                        }
-                        ui.add_space(10.0);
-                        let (l_rect, _) = ui.allocate_exact_size(Vec2::new(10.0, fader_h), Sense::hover());
-                        draw_vertical_meter(ui, l_rect, st.engine.master_peaks[0], &p);
-                        let (r_rect, _) = ui.allocate_exact_size(Vec2::new(10.0, fader_h), Sense::hover());
-                        draw_vertical_meter(ui, r_rect, st.engine.master_peaks[1], &p);
-                    });
+                        let fader_h = (ui.available_height() - 150.0).clamp(100.0, 190.0);
+                        let mut mv = st.song.master_volume;
+                        ui.horizontal(|ui| {
+                            ui.add_space(24.0);
+                            ui.spacing_mut().slider_width = fader_h;
+                            let resp = ui.add(
+                                egui::Slider::new(&mut mv, 0.0..=1.2)
+                                    .vertical()
+                                    .show_value(false)
+                                    .trailing_fill(true),
+                            );
+                            if (mv - st.song.master_volume).abs() > 0.004 || resp.drag_stopped() {
+                                st.song.master_volume = mv;
+                                st.dirty = true;
+                                st.actions.push(AppAction::SyncAudio);
+                            }
+                            ui.add_space(10.0);
+                            let (l_rect, _) = ui.allocate_exact_size(Vec2::new(10.0, fader_h), Sense::hover());
+                            draw_vertical_meter(ui, l_rect, st.engine.master_peaks[0], &p);
+                            let (r_rect, _) = ui.allocate_exact_size(Vec2::new(10.0, fader_h), Sense::hover());
+                            draw_vertical_meter(ui, r_rect, st.engine.master_peaks[1], &p);
+                        });
 
-                    ui.centered_and_justified(|ui| {
-                        ui.label(RichText::new(format!("{}%", (mv * 100.0).round())).small().monospace());
-                    });
-                    ui.add_space(4.0);
+                        ui.with_layout(Layout::top_down(Align::Center), |ui| {
+                            ui.label(RichText::new(format!("{}%", (mv * 100.0).round())).small().monospace());
+                        });
+                        ui.add_space(4.0);
 
-                    ui.spacing_mut().slider_width = 74.0;
-                    let mut mrev = st.song.master_reverb;
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Rev").small().color(p.muted));
-                        if ui.add(egui::Slider::new(&mut mrev, 0.0..=1.0).show_value(false)).changed() {
-                            st.song.master_reverb = mrev;
-                            st.dirty = true;
-                            st.actions.push(AppAction::SyncAudio);
-                        }
-                    });
-                    let mut sw = st.song.swing;
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Swing").small().color(p.muted));
-                        if ui.add(egui::Slider::new(&mut sw, 0.0..=0.5).show_value(false)).changed() {
-                            st.song.swing = sw;
-                            st.dirty = true;
-                            st.actions.push(AppAction::SyncAudio);
-                        }
+                        ui.spacing_mut().slider_width = 74.0;
+                        let mut mrev = st.song.master_reverb;
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Rev").small().color(p.muted));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.add(egui::Slider::new(&mut mrev, 0.0..=1.0).show_value(false)).changed() {
+                                    st.song.master_reverb = mrev;
+                                    st.dirty = true;
+                                    st.actions.push(AppAction::SyncAudio);
+                                }
+                            });
+                        });
+                        let mut sw = st.song.swing;
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Swing").small().color(p.muted));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.add(egui::Slider::new(&mut sw, 0.0..=0.5).show_value(false)).changed() {
+                                    st.song.swing = sw;
+                                    st.dirty = true;
+                                    st.actions.push(AppAction::SyncAudio);
+                                }
+                            });
+                        });
                     });
                 });
 

@@ -368,3 +368,27 @@ fn stretch_master_bus_stems_loudness_and_sf2_presets() {
     let sf_energy: f32 = pcm.iter().map(|s| s.abs()).sum();
     assert!(sf_energy > 2.0, "expected sf2 preset render energy, got {sf_energy}");
 }
+
+#[test]
+fn preview_note_decays_and_does_not_stick() {
+    let mut song = Song::default();
+    let tr = Track::new("Lead", TrackKind::Instrument, 0);
+    let tid = tr.id;
+    song.tracks.push(tr);
+
+    let mut renderer = SongRenderer::new(44_100, song);
+    renderer.preview_note(Some(tid), 69, 100, 0.25);
+
+    let mut initial = vec![0.0f32; 2048];
+    renderer.render_block(&mut initial);
+    let initial_peak = initial.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+    assert!(initial_peak > 0.05, "expected audible preview note, got {initial_peak}");
+
+    // Advance past 0.25s preview + release tail (~1.8s total)
+    let mut tail = vec![0.0f32; 2048];
+    for _ in 0..80 {
+        renderer.render_block(&mut tail);
+    }
+    let tail_peak = tail.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+    assert!(tail_peak < 0.01, "expected preview note to release cleanly, got {tail_peak}");
+}
