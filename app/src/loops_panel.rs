@@ -8,6 +8,7 @@ use sedge_kit::{self as kit, icons};
 use crate::state::{AppAction, StudioState};
 
 pub fn draw(ui: &mut Ui, st: &mut StudioState) {
+    ui.set_max_width(ui.available_width());
     let p = kit::palette(ui.ctx());
     ui.add_space(4.0);
     ui.horizontal(|ui| {
@@ -72,7 +73,7 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
             let card = kit::card(ui).inner_margin(Margin::symmetric(8, 8));
             card.show(ui, |ui| {
                 let inner_w = ui.available_width();
-                let text_w = (inner_w - 68.0).max(80.0);
+                let text_w = (inner_w - 68.0).max(50.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
 

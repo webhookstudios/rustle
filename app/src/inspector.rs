@@ -37,8 +37,17 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
     let mut fx = st.song.tracks[idx].fx.clone();
 
     ui.horizontal(|ui| {
-        ui.label(RichText::new(t_name).strong().color(t_col));
-        kit::badge(ui, t_kind.label());
+        let name_w = (ui.available_width() - 78.0).max(80.0);
+        ui.allocate_ui_with_layout(
+            Vec2::new(name_w, 20.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.add(egui::Label::new(RichText::new(t_name).strong().color(t_col)).truncate());
+            },
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            kit::badge(ui, t_kind.label());
+        });
     });
     ui.add_space(4.0);
 
@@ -50,7 +59,7 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
 
             // Preset / SoundFont / Audio Input card
             kit::card(ui).inner_margin(Margin::same(10)).show(ui, |ui| {
-                let card_w = (ui.available_width() - 2.0).max(160.0);
+                let card_w = (ui.available_width() - 2.0).max(120.0);
                 match t_kind {
                     TrackKind::Instrument => {
                         ui.label(RichText::new("Instrument").small().color(p.muted));
@@ -133,7 +142,8 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
                                         }
                                     });
                             }
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
                                 if ui.small_button("Load .sf2…").clicked() {
                                     st.actions.push(AppAction::LoadSoundFontDialog(tid));
                                 }
@@ -284,7 +294,7 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
 
         // Amp & Pedalboard (Guitar / Bass / Vocal Rig)
         kit::card(ui).inner_margin(Margin::same(10)).show(ui, |ui| {
-            let card_w = (ui.available_width() - 2.0).max(160.0);
+            let card_w = (ui.available_width() - 2.0).max(120.0);
             egui::CollapsingHeader::new(format!("{}  Amp & Pedalboard", icons::SLIDERS))
                 .default_open(t_kind == TrackKind::Audio)
                 .show(ui, |ui| {
@@ -316,7 +326,7 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Amp").small());
                         egui::ComboBox::from_id_salt("insp-amp")
-                            .width((card_w - 46.0).max(110.0))
+                            .width((card_w - 46.0).max(90.0))
                             .selected_text(fx.amp_model.label())
                             .show_ui(ui, |ui| {
                                 for m in AmpModel::ALL {
@@ -340,7 +350,8 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
             ui.label(RichText::new("Space & Echo").small().color(p.muted));
             changed |= slider_row(ui, "Reverb", &mut fx.reverb_send, 0.0..=1.0);
             changed |= slider_row(ui, "Echo", &mut fx.delay_send, 0.0..=1.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
                 ui.label(RichText::new("Echo Timing").small());
                 for sub in DelaySubdiv::ALL {
                     if ui.selectable_label(fx.delay_subdiv == sub, sub.label()).clicked() {
@@ -401,7 +412,8 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
                 st.actions.push(AppAction::SyncAudio);
             }
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
                 if toggle_chip(
                     ui,
                     icons::FADERS,
@@ -432,8 +444,8 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
                 }
             });
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
                 ui.label(RichText::new("Fade Out").small().color(p.muted));
                 let bpb = st.song.beats_per_bar();
                 for (lbl, bars) in [("Off", 0.0), ("1B", 1.0), ("2B", 2.0), ("4B", 4.0)] {
@@ -460,10 +472,11 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
 
 fn slider_row(ui: &mut Ui, label: &str, val: &mut f32, range: std::ops::RangeInclusive<f32>) -> bool {
     let mut changed = false;
+    let sw = (ui.available_width() * 0.44).clamp(60.0, 112.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().interact_size.y = 15.0;
         ui.spacing_mut().slider_rail_height = 4.0;
-        ui.spacing_mut().slider_width = 104.0;
+        ui.spacing_mut().slider_width = sw;
         ui.label(RichText::new(label).small());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
@@ -489,11 +502,12 @@ fn slider_row_suffix(
     suffix: &str,
 ) -> bool {
     let mut changed = false;
+    let sw = (ui.available_width() * 0.36).clamp(54.0, 92.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().interact_size.y = 15.0;
         ui.spacing_mut().slider_rail_height = 4.0;
         ui.spacing_mut().button_padding = Vec2::new(5.0, 1.0);
-        ui.spacing_mut().slider_width = 86.0;
+        ui.spacing_mut().slider_width = sw;
         ui.label(RichText::new(label).small());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
@@ -522,7 +536,7 @@ fn draw_eq_curve(
     p: &Palette,
 ) -> bool {
     let mut changed = false;
-    let w = ui.available_width().max(160.0);
+    let w = ui.available_width().max(120.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 68.0), Sense::click_and_drag());
     let painter = ui.painter().with_clip_rect(rect);
 
@@ -691,7 +705,7 @@ fn draw_drummer_card(ui: &mut Ui, tid: u64, st: &mut StudioState, p: &Palette) {
     let mut cfg = tr.drummer.clone();
 
     kit::card(ui).inner_margin(Margin::same(10)).show(ui, |ui| {
-        let card_w = (ui.available_width() - 2.0).max(160.0);
+        let card_w = (ui.available_width() - 2.0).max(120.0);
         let Some(ref mut d) = cfg else {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Virtual Drummer").small().color(p.muted));
@@ -746,7 +760,7 @@ fn draw_drummer_card(ui: &mut Ui, tid: u64, st: &mut StudioState, p: &Palette) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Style").small());
             egui::ComboBox::from_id_salt("insp-drummer-style")
-                .width((card_w - 46.0).max(110.0))
+                .width((card_w - 46.0).max(90.0))
                 .selected_text(d.style.label())
                 .show_ui(ui, |ui| {
                     for s in DrummerStyle::ALL {

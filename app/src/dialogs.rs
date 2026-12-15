@@ -175,34 +175,33 @@ fn draw_export(ui: &mut Ui, st: &mut StudioState, p: &kit::Palette) {
     }
 
     ui.add_space(14.0);
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let btn = ui.add_enabled(
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+        if ui.button("Cancel").clicked() {
+            st.actions.push(AppAction::CloseDialog);
+        }
+        let stems_btn = ui
+            .add_enabled(
                 !st.exporting,
-                egui::Button::new(
-                    RichText::new(if st.exporting { "Exporting…" } else { "Export File…" })
-                        .color(p.accent_fg)
-                        .strong(),
-                )
-                .fill(p.accent_bg)
-                .corner_radius(CornerRadius::same(10)),
-            );
-            if btn.clicked() {
-                st.actions.push(AppAction::RunExport);
-            }
-            let stems_btn = ui
-                .add_enabled(
-                    !st.exporting,
-                    egui::Button::new("Export Stems…").corner_radius(CornerRadius::same(10)),
-                )
-                .on_hover_text("Export each audible track as an aligned WAV file into a folder");
-            if stems_btn.clicked() {
-                st.actions.push(AppAction::RunStemExport);
-            }
-            if ui.button("Cancel").clicked() {
-                st.actions.push(AppAction::CloseDialog);
-            }
-        });
+                egui::Button::new("Export Stems…").corner_radius(CornerRadius::same(10)),
+            )
+            .on_hover_text("Export each audible track as an aligned WAV file into a folder");
+        if stems_btn.clicked() {
+            st.actions.push(AppAction::RunStemExport);
+        }
+        let btn = ui.add_enabled(
+            !st.exporting,
+            egui::Button::new(
+                RichText::new(if st.exporting { "Exporting…" } else { "Export File…" })
+                    .color(p.accent_fg)
+                    .strong(),
+            )
+            .fill(p.accent_bg)
+            .corner_radius(CornerRadius::same(10)),
+        );
+        if btn.clicked() {
+            st.actions.push(AppAction::RunExport);
+        }
     });
 }
 
@@ -214,6 +213,7 @@ fn draw_shortcuts(ui: &mut Ui, p: &kit::Palette) {
         ("Toggle Loop Region", "L"),
         ("Toggle Metronome", "M"),
         ("Play Musical Notes", "A – P (when Keyboard is active)"),
+        ("Sustain Pedal (Hold)", "Tab"),
         ("Octave Down / Up", "Z / X"),
         ("New Song from Template", &cmd_key("N")),
         ("Open Project or MIDI", &cmd_key("O")),
@@ -248,22 +248,22 @@ fn draw_guide(ui: &mut Ui, st: &mut StudioState, p: &kit::Palette) {
         (
             icons::ROWS,
             "Timeline & Sections",
-            "Double-click any track lane to create a clip, or drag audio, MIDI, and SoundFont (.sf2) files right onto the timeline. Click section markers below the ruler to jump, or Shift+Click a marker to loop that section.",
+            "Double-click any track lane to create a clip, or drag audio, MIDI, and SoundFont (.sf2) files right onto the timeline. Drag section pills to reorder sections, click to jump, or Shift+Click to loop.",
         ),
         (
             icons::WAVEFORM,
-            "Loops, Beats & Samples",
-            "Audition built-in loops on the left and drag them onto any bar. In the Drum Sequencer, try built-in Patterns or right-click any drum name to load your own .wav sample.",
+            "Loops, Beats & Virtual Drummer",
+            "Audition built-in loops on the left and drag them onto any bar, or enable Virtual Drummer for section-aware grooves. Right-click any drum name to load a custom .wav sample.",
         ),
         (
             icons::PIANO_KEYS,
-            "Keys, Smart Chords & MIDI",
-            "Play notes live with keys A–P or connect a USB MIDI keyboard in the Keys bar. Turn on Smart Chords to trigger full in-key triads or 7th chords with one finger.",
+            "Keys, Arpeggiator & MIDI",
+            "Play notes live with keys A–P (hold Tab for Sustain) or connect a USB MIDI keyboard. Turn on Smart Chords or the live Arpeggiator in the Keyboard bar.",
         ),
         (
             icons::FADERS,
-            "Sound, EQ & Export",
-            "Shape tracks in the Sound panel with Quick Character presets, the 3-band EQ curve, Chorus, Compressor, and Lo-Fi Tape. Switch to Mix for console faders, then Export to WAV, MP3, or MIDI.",
+            "Amp, Vocal Tune, Mix & Export",
+            "Shape guitar, bass, and vocals with Amp & Pedalboard, Chromatic Tuner, and key-locked Vocal Tune. Switch to Mix for faders & Master Fade-Out, then Export WAV, MP3, Stems, or MIDI.",
         ),
     ];
 
@@ -338,6 +338,7 @@ fn draw_about(
         );
         ui.add_space(12.0);
         ui.horizontal(|ui| {
+            ui.add_space(((ui.available_width() - 216.0) * 0.5).max(0.0));
             if ui.button(format!("{}  Website", icons::GLOBE)).clicked() {
                 st.actions.push(AppAction::OpenUrl(
                     "https://webhookstudioapps.netlify.app".to_string(),

@@ -1,6 +1,9 @@
 //! Bottom collapsible editor drawer: Drum Step Sequencer, Piano Roll + Velocity Lane, Audio Clip editor.
 
-use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, Ui, Vec2};
+use egui::{
+    Align, Align2, Color32, CornerRadius, FontId, Layout, Pos2, Rect, RichText, ScrollArea, Sense,
+    Stroke, Ui, Vec2,
+};
 use rustle_core::model::{
     ClipContent, DRUM_ROWS, DRUM_VOICE_NAMES, DrumKit, InstrumentPreset, MAX_DRUM_STEPS, MidiNote,
     note_name,
@@ -8,7 +11,7 @@ use rustle_core::model::{
 use sedge_kit::{self as kit, Palette, icons};
 
 use crate::state::{AppAction, StudioState};
-use crate::theme_ext::{draw_mono_meter, step_pad, toggle_chip, track_color};
+use crate::theme_ext::{FlowWrap, draw_mono_meter, step_pad, toggle_chip, track_color};
 
 const PIANO_LOW: u8 = 36; // C2
 const PIANO_HIGH: u8 = 84; // C6
@@ -32,6 +35,8 @@ enum NoteDrag {
 }
 
 pub fn draw(ui: &mut Ui, st: &mut StudioState) {
+    ui.set_max_width(ui.available_width());
+    ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
     let p = kit::palette(ui.ctx());
     let Some(tid) = st.selected_track_id else {
         empty_editor(ui, &p);
@@ -51,16 +56,27 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
         let tr = &st.song.tracks[tr_idx];
         let tr_name = tr.name.clone();
         let tr_kind = tr.kind;
+        let title_w = (ui.available_width() - 34.0).max(80.0);
         ui.horizontal(|ui| {
-            ui.label(kit::display(format!("{tr_name} — No Clip Selected"), 15.5));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.allocate_ui_with_layout(
+                Vec2::new(title_w, 26.0),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.add(
+                        egui::Label::new(kit::display(format!("{tr_name} — No Clip Selected"), 15.5))
+                            .truncate(),
+                    );
+                },
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if kit::icon_button(ui, icons::CARET_DOWN, "Hide editor").clicked() {
                     st.settings.show_editor = false;
                 }
             });
         });
-        ui.add_space(16.0);
-        ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
             if kit::suggested_button(ui, "Create 2-Bar Clip at Playhead").clicked() {
                 st.actions.push(AppAction::CreateClip {
                     track_id: tid,
@@ -89,137 +105,148 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
     let t_col = track_color(color_idx);
 
     let avail_w = ui.available_width();
-    ui.horizontal(|ui| {
+    let kit_cur = st.song.tracks[tr_idx].drum_kit;
+    let inst_cur = st.song.tracks[tr_idx].instrument;
+    let (mode_label, steps_cur, is_midi) = match st.song.tracks[tr_idx].clips[c_idx].content {
+        ClipContent::DrumPattern { steps_per_bar, .. } => ("Drum Sequencer", Some(steps_per_bar), false),
+        ClipContent::MidiNotes { .. } => ("Piano Roll", None, true),
+        ClipContent::AudioClip { .. } => ("Audio Clip", None, false),
+    };
+
+    ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.allocate_ui_with_layout(
-            Vec2::new((avail_w - 34.0).max(120.0), 28.0),
-            egui::Layout::left_to_right(egui::Align::Center),
+            Vec2::new((avail_w - 34.0).max(80.0), 0.0),
+            Layout::top_down(Align::LEFT),
             |ui| {
-                ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
-                ScrollArea::horizontal()
-                    .id_salt("ed-hdr-hscroll")
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        ui.horizontal_centered(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            ui.spacing_mut().button_padding = Vec2::new(7.0, 3.0);
-                            ui.spacing_mut().interact_size.y = 24.0;
-                            let mode_label = match st.song.tracks[tr_idx].clips[c_idx].content {
-                                ClipContent::DrumPattern { .. } => "Drum Sequencer",
-                                ClipContent::MidiNotes { .. } => "Piano Roll",
-                                ClipContent::AudioClip { .. } => "Audio Clip",
-                            };
-                            ui.label(kit::display(format!("{clip_name} · {mode_label}"), 15.0));
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+                ui.spacing_mut().button_padding = Vec2::new(7.0, 3.0);
+                ui.spacing_mut().interact_size.y = 24.0;
 
-                            let kit_cur = st.song.tracks[tr_idx].drum_kit;
-                            let inst_cur = st.song.tracks[tr_idx].instrument;
-                            let steps_cur = match st.song.tracks[tr_idx].clips[c_idx].content {
-                                ClipContent::DrumPattern { steps_per_bar, .. } => Some(steps_per_bar),
-                                _ => None,
-                            };
-                            let is_midi = matches!(
-                                st.song.tracks[tr_idx].clips[c_idx].content,
-                                ClipContent::MidiNotes { .. }
-                            );
-                            if let Some(steps_val) = steps_cur {
-                                egui::ComboBox::from_id_salt("ed-drum-kit")
-                                    .selected_text(kit_cur.label())
-                                    .show_ui(ui, |ui| {
-                                        for k in DrumKit::ALL {
-                                            if ui.selectable_label(kit_cur == k, k.label()).clicked() {
-                                                st.actions.push(AppAction::SetTrackDrumKit(tid, k));
-                                            }
-                                        }
-                                    });
-                                for n in [16u8, 32u8] {
-                                    if ui.selectable_label(steps_val == n, format!("{n} Steps")).clicked() {
-                                        if let ClipContent::DrumPattern { steps_per_bar, .. } =
-                                            &mut st.song.tracks[tr_idx].clips[c_idx].content
-                                        {
-                                            *steps_per_bar = n;
-                                        }
-                                        st.dirty = true;
-                                        st.actions.push(AppAction::SyncAudio);
+                let mut flow = FlowWrap::new(ui, 6.0, 4.0, 26.0);
+                flow.item(ui, "ed-title", 200.0, |ui| {
+                    ui.add(
+                        egui::Label::new(kit::display(format!("{clip_name} · {mode_label}"), 15.0))
+                            .truncate(),
+                    );
+                });
+
+                if let Some(steps_val) = steps_cur {
+                    flow.item(ui, "ed-kit", 118.0, |ui| {
+                        egui::ComboBox::from_id_salt("ed-drum-kit")
+                            .selected_text(kit_cur.label())
+                            .show_ui(ui, |ui| {
+                                for k in DrumKit::ALL {
+                                    if ui.selectable_label(kit_cur == k, k.label()).clicked() {
+                                        st.actions.push(AppAction::SetTrackDrumKit(tid, k));
                                     }
                                 }
-                                let pat_btn = ui
-                                    .button(format!("{}  Patterns", icons::SPARKLE))
-                                    .on_hover_text("Load a starter drum pattern into this clip");
-                                egui::Popup::menu(&pat_btn).show(|ui| {
-                                    for pat_name in ["4-on-Floor", "Hip-Hop", "Breakbeat", "Lo-Fi Swing"] {
-                                        if ui.button(pat_name).clicked() {
-                                            st.push_undo(format!("{pat_name} Pattern"));
-                                            if let ClipContent::DrumPattern { rows: r, .. } =
-                                                &mut st.song.tracks[tr_idx].clips[c_idx].content
-                                            {
-                                                **r = drum_preset_rows(pat_name);
-                                            }
-                                            st.actions.push(AppAction::SyncAudio);
-                                            ui.close();
-                                        }
-                                    }
-                                });
-                                if ui.button("Clear").on_hover_text("Clear all drum steps").clicked() {
-                                    st.push_undo("Clear Drum Pattern");
+                            });
+                    });
+                    flow.item(ui, "ed-steps", 118.0, |ui| {
+                        for n in [16u8, 32u8] {
+                            if ui.selectable_label(steps_val == n, format!("{n} Steps")).clicked() {
+                                if let ClipContent::DrumPattern { steps_per_bar, .. } =
+                                    &mut st.song.tracks[tr_idx].clips[c_idx].content
+                                {
+                                    *steps_per_bar = n;
+                                }
+                                st.dirty = true;
+                                st.actions.push(AppAction::SyncAudio);
+                            }
+                        }
+                    });
+                    flow.item(ui, "ed-pat", 84.0, |ui| {
+                        let pat_btn = ui
+                            .button(format!("{}  Patterns", icons::SPARKLE))
+                            .on_hover_text("Load a starter drum pattern into this clip");
+                        egui::Popup::menu(&pat_btn).show(|ui| {
+                            for pat_name in ["4-on-Floor", "Hip-Hop", "Breakbeat", "Lo-Fi Swing"] {
+                                if ui.button(pat_name).clicked() {
+                                    st.push_undo(format!("{pat_name} Pattern"));
                                     if let ClipContent::DrumPattern { rows: r, .. } =
                                         &mut st.song.tracks[tr_idx].clips[c_idx].content
                                     {
-                                        **r = [[0; MAX_DRUM_STEPS]; DRUM_ROWS];
+                                        **r = drum_preset_rows(pat_name);
                                     }
                                     st.actions.push(AppAction::SyncAudio);
-                                }
-                            } else if is_midi {
-                                egui::ComboBox::from_id_salt("ed-inst")
-                                    .selected_text(inst_cur.label())
-                                    .show_ui(ui, |ui| {
-                                        for inst in InstrumentPreset::ALL {
-                                            if ui.selectable_label(inst_cur == inst, inst.label()).clicked() {
-                                                st.actions.push(AppAction::SetTrackInstrument(tid, inst));
-                                            }
-                                        }
-                                    });
-                                if ui
-                                    .button(format!("{}  Quantize", icons::GRID_FOUR))
-                                    .on_hover_text("Snap all notes in this clip to the current grid")
-                                    .clicked()
-                                {
-                                    st.actions.push(AppAction::QuantizeClip {
-                                        track_id: tid,
-                                        clip_id: cid,
-                                    });
-                                }
-                                if ui
-                                    .add_enabled(!st.selected_notes.is_empty(), egui::Button::new("Delete"))
-                                    .on_hover_text("Delete selected note(s) (Del / Backspace)")
-                                    .clicked()
-                                {
-                                    st.actions.push(AppAction::DeleteSelectedNotes);
-                                }
-                                if ui
-                                    .button("Clear")
-                                    .on_hover_text("Clear all notes in this clip")
-                                    .clicked()
-                                {
-                                    st.actions.push(AppAction::ClearMidiClip {
-                                        track_id: tid,
-                                        clip_id: cid,
-                                    });
-                                }
-                                if avail_w > 900.0 {
-                                    ui.label(
-                                        RichText::new("Click empty to add · Right-click, double-click, or Del to remove")
-                                            .small()
-                                            .color(p.muted),
-                                    );
+                                    ui.close();
                                 }
                             }
                         });
                     });
+                    flow.item(ui, "ed-clear-drum", 50.0, |ui| {
+                        if ui.button("Clear").on_hover_text("Clear all drum steps").clicked() {
+                            st.push_undo("Clear Drum Pattern");
+                            if let ClipContent::DrumPattern { rows: r, .. } =
+                                &mut st.song.tracks[tr_idx].clips[c_idx].content
+                            {
+                                **r = [[0; MAX_DRUM_STEPS]; DRUM_ROWS];
+                            }
+                            st.actions.push(AppAction::SyncAudio);
+                        }
+                    });
+                } else if is_midi {
+                    flow.item(ui, "ed-inst", 118.0, |ui| {
+                        egui::ComboBox::from_id_salt("ed-inst")
+                            .selected_text(inst_cur.label())
+                            .show_ui(ui, |ui| {
+                                for inst in InstrumentPreset::ALL {
+                                    if ui.selectable_label(inst_cur == inst, inst.label()).clicked() {
+                                        st.actions.push(AppAction::SetTrackInstrument(tid, inst));
+                                    }
+                                }
+                            });
+                    });
+                    flow.item(ui, "ed-quant", 82.0, |ui| {
+                        if ui
+                            .button(format!("{}  Quantize", icons::GRID_FOUR))
+                            .on_hover_text("Snap all notes in this clip to the current grid")
+                            .clicked()
+                        {
+                            st.actions.push(AppAction::QuantizeClip {
+                                track_id: tid,
+                                clip_id: cid,
+                            });
+                        }
+                    });
+                    flow.item(ui, "ed-del", 58.0, |ui| {
+                        if ui
+                            .add_enabled(!st.selected_notes.is_empty(), egui::Button::new("Delete"))
+                            .on_hover_text("Delete selected note(s) (Del / Backspace)")
+                            .clicked()
+                        {
+                            st.actions.push(AppAction::DeleteSelectedNotes);
+                        }
+                    });
+                    flow.item(ui, "ed-clear-midi", 50.0, |ui| {
+                        if ui
+                            .button("Clear")
+                            .on_hover_text("Clear all notes in this clip")
+                            .clicked()
+                        {
+                            st.actions.push(AppAction::ClearMidiClip {
+                                track_id: tid,
+                                clip_id: cid,
+                            });
+                        }
+                    });
+                    if avail_w > 900.0 {
+                        flow.item(ui, "ed-hint", 300.0, |ui| {
+                            ui.label(
+                                RichText::new("Click empty to add · Right-click, double-click, or Del to remove")
+                                    .small()
+                                    .color(p.muted),
+                            );
+                        });
+                    }
+                }
+                flow.finish(ui);
             },
         );
         ui.allocate_ui_with_layout(
-            Vec2::new(30.0, 28.0),
-            egui::Layout::right_to_left(egui::Align::Center),
+            Vec2::new(30.0, 26.0),
+            Layout::right_to_left(Align::Center),
             |ui| {
                 if kit::icon_button(ui, icons::CARET_DOWN, "Hide editor").clicked() {
                     st.settings.show_editor = false;
@@ -285,13 +312,16 @@ fn draw_drum_sequencer(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Pal
     };
 
     let mut changed = false;
-    ScrollArea::vertical().id_salt("drum-seq-scroll").show(ui, |ui| {
-        let avail_w = ui.available_width();
-        let label_w = 122.0;
-        let grid_w = (avail_w - label_w - 16.0).max(320.0);
-        let pad_w = ((grid_w / steps_per_bar as f32) - 3.0).max(12.0);
-        let row_h = 18.0;
+    let avail_w = ui.available_width();
+    let label_w = 122.0;
+    let grid_w = (avail_w - label_w - 16.0).max(320.0);
+    let pad_w = ((grid_w / steps_per_bar as f32) - 3.0).max(14.0);
+    let row_h = 18.0;
 
+    ScrollArea::both()
+        .id_salt("drum-seq-scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
         for (v_idx, voice_name) in DRUM_VOICE_NAMES.iter().enumerate() {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
@@ -432,18 +462,23 @@ fn draw_piano_roll(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palette
     let span_beats = pattern_beats.max(clip_len).max(4.0);
     let num_rows = (PIANO_HIGH - PIANO_LOW + 1) as usize;
     let total_h = num_rows as f32 * NOTE_ROW_H;
-    let grid_w = (ui.available_width() - KEY_COL_W - 18.0).max(360.0);
+    let avail_w = ui.available_width();
+    let grid_w = (avail_w - KEY_COL_W - 18.0).max(360.0);
     let px_beat = grid_w / span_beats as f32;
 
     let mut changed = false;
 
     // Reserve space at bottom for the Velocity Lane
-    let scroll_h = (ui.available_height() - VEL_LANE_H - 8.0).max(90.0);
-    ScrollArea::vertical()
-        .id_salt("piano-roll-vscroll")
-        .max_height(scroll_h)
+    let scroll_h = (ui.available_height() - VEL_LANE_H - 18.0).max(80.0);
+    ScrollArea::horizontal()
+        .id_salt("piano-roll-hscroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            ScrollArea::vertical()
+                .id_salt("piano-roll-vscroll")
+                .max_height(scroll_h)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
             let (full_rect, _) =
                 ui.allocate_exact_size(Vec2::new(KEY_COL_W + grid_w, total_h), Sense::hover());
             let keys_rect = Rect::from_min_size(full_rect.min, Vec2::new(KEY_COL_W, total_h));
@@ -719,6 +754,7 @@ fn draw_piano_roll(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palette
             changed = true;
         }
     }
+    });
 
     if changed {
         if let Some(tr) = st.song.find_track_mut(tid)
@@ -782,8 +818,9 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
         .map(|a| (a.name.clone(), a.duration_secs(), a.peaks.clone()))
         .unwrap_or_else(|| ("Missing Audio".to_string(), 0.0, Vec::new()));
 
+    let wave_h = (ui.available_height() * 0.32).clamp(44.0, 72.0);
     let (wave_rect, _) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), 88.0), Sense::hover());
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), wave_h), Sense::hover());
     ui.painter().rect_filled(wave_rect, CornerRadius::same(8), p.view_bg);
     ui.painter()
         .rect_stroke(wave_rect, CornerRadius::same(8), Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
@@ -812,18 +849,33 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
 
     ui.add_space(6.0);
     let mut changed = false;
-    ScrollArea::both()
+    let key_tag = format!(
+        "{} {}",
+        rustle_core::model::NOTE_NAMES[st.song.key_root as usize % 12],
+        match st.song.scale {
+            rustle_core::model::ScaleKind::Major => "Maj",
+            rustle_core::model::ScaleKind::Minor => "Min",
+            rustle_core::model::ScaleKind::PentatonicMajor => "Maj5",
+            rustle_core::model::ScaleKind::PentatonicMinor => "Min5",
+            rustle_core::model::ScaleKind::Dorian => "Dor",
+            rustle_core::model::ScaleKind::Mixolydian => "Mix",
+        }
+    );
+    let mic_peak = st.engine.mic_peak;
+    let monitor_on = st.settings.monitor_input;
+
+    ScrollArea::vertical()
         .id_salt("audio-ed-controls")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
             ui.spacing_mut().interact_size.y = 15.0;
             ui.spacing_mut().slider_rail_height = 4.0;
-            ui.spacing_mut().slider_width = 76.0;
+            ui.spacing_mut().slider_width = 74.0;
             ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
 
-            // Row 1: Gain, Trim, Fades
-            ui.horizontal(|ui| {
+            let mut flow = FlowWrap::new(ui, 10.0, 6.0, 26.0);
+            flow.item(ui, "ae-gain", 165.0, |ui| {
                 let old_g = gain;
                 ui.label(RichText::new("Gain").small());
                 if ui
@@ -837,7 +889,8 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
                 {
                     changed = true;
                 }
-
+            });
+            flow.item(ui, "ae-trim", 196.0, |ui| {
                 let old_t = trim_start;
                 ui.label(RichText::new("Trim Start").small());
                 if ui
@@ -852,7 +905,8 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
                 {
                     changed = true;
                 }
-
+            });
+            flow.item(ui, "ae-fi", 184.0, |ui| {
                 let old_fi = fade_in;
                 ui.label(RichText::new("Fade In").small());
                 if ui
@@ -867,7 +921,8 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
                 {
                     changed = true;
                 }
-
+            });
+            flow.item(ui, "ae-fo", 192.0, |ui| {
                 let old_fo = fade_out;
                 ui.label(RichText::new("Fade Out").small());
                 if ui
@@ -883,9 +938,7 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
                     changed = true;
                 }
             });
-
-            // Row 2: Speed, Pitch, Vocal Tune
-            ui.horizontal(|ui| {
+            flow.item(ui, "ae-spd", 178.0, |ui| {
                 let old_rate = playback_rate;
                 ui.label(RichText::new("Speed").small());
                 if ui
@@ -900,6 +953,8 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
                 {
                     changed = true;
                 }
+            });
+            flow.item(ui, "ae-fit", 92.0, |ui| {
                 if ui
                     .button(format!("{}  Fit to Clip", icons::ARROWS_IN_LINE_HORIZONTAL))
                     .on_hover_text("Match audio speed to fit this clip length at current BPM")
@@ -910,7 +965,8 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
                         clip_id: cid,
                     });
                 }
-
+            });
+            flow.item(ui, "ae-pitch", 176.0, |ui| {
                 let old_pitch = pitch_semitones;
                 ui.label(RichText::new("Pitch").small());
                 if ui
@@ -926,6 +982,8 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
                 {
                     changed = true;
                 }
+            });
+            flow.item(ui, "ae-keep", 96.0, |ui| {
                 if toggle_chip(
                     ui,
                     icons::LOCK_SIMPLE,
@@ -939,18 +997,8 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
                     preserve_pitch = !preserve_pitch;
                     changed = true;
                 }
-                let key_tag = format!(
-                    "{} {}",
-                    rustle_core::model::NOTE_NAMES[st.song.key_root as usize % 12],
-                    match st.song.scale {
-                        rustle_core::model::ScaleKind::Major => "Maj",
-                        rustle_core::model::ScaleKind::Minor => "Min",
-                        rustle_core::model::ScaleKind::PentatonicMajor => "Maj5",
-                        rustle_core::model::ScaleKind::PentatonicMinor => "Min5",
-                        rustle_core::model::ScaleKind::Dorian => "Dor",
-                        rustle_core::model::ScaleKind::Mixolydian => "Mix",
-                    }
-                );
+            });
+            flow.item(ui, "ae-tune", 218.0, |ui| {
                 let mut tune_pct = pitch_correction * 100.0;
                 let old_tune = tune_pct;
                 ui.label(RichText::new(format!("Vocal Tune ({key_tag})")).small())
@@ -969,9 +1017,7 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
                     changed = true;
                 }
             });
-
-            // Row 3: Slice, Normalize, Reverse, Mic Monitor & Import
-            ui.horizontal(|ui| {
+            flow.item(ui, "ae-slice", 106.0, |ui| {
                 if ui
                     .button(format!("{}  Slice to Pads", icons::SQUARES_FOUR))
                     .on_hover_text("Chop this audio clip into 8 drum pads on a new Drums track")
@@ -982,6 +1028,8 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
                         clip_id: cid,
                     });
                 }
+            });
+            flow.item(ui, "ae-norm", 94.0, |ui| {
                 if ui
                     .button(format!("{}  Normalize", icons::WAVEFORM))
                     .on_hover_text("Raise peak level cleanly to 95%")
@@ -992,6 +1040,8 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
                         clip_id: cid,
                     });
                 }
+            });
+            flow.item(ui, "ae-rev", 84.0, |ui| {
                 if toggle_chip(
                     ui,
                     icons::ARROWS_LEFT_RIGHT,
@@ -1007,23 +1057,25 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
                         clip_id: cid,
                     });
                 }
-
-                ui.separator();
+            });
+            flow.item(ui, "ae-mic", 164.0, |ui| {
                 ui.label(RichText::new("Mic").small());
-                let (m_rect, _) = ui.allocate_exact_size(Vec2::new(56.0, 10.0), Sense::hover());
-                draw_mono_meter(ui, m_rect, st.engine.mic_peak, p);
+                let (m_rect, _) = ui.allocate_exact_size(Vec2::new(52.0, 10.0), Sense::hover());
+                draw_mono_meter(ui, m_rect, mic_peak, p);
                 if toggle_chip(
                     ui,
                     icons::HEADPHONES,
                     "Monitor",
-                    st.settings.monitor_input,
+                    monitor_on,
                     "Hear live microphone input",
                     p,
                 )
                 .clicked()
                 {
-                    st.actions.push(AppAction::SetInputMonitoring(!st.settings.monitor_input));
+                    st.actions.push(AppAction::SetInputMonitoring(!monitor_on));
                 }
+            });
+            flow.item(ui, "ae-imp", 114.0, |ui| {
                 if ui
                     .button(format!("{}  Import Audio…", icons::MUSIC_NOTES_PLUS))
                     .clicked()
@@ -1031,6 +1083,7 @@ fn draw_audio_editor(ui: &mut Ui, st: &mut StudioState, cref: ClipRef, p: &Palet
                     st.actions.push(AppAction::ImportAudioFile(Some(tid)));
                 }
             });
+            flow.finish(ui);
         });
 
     if changed {

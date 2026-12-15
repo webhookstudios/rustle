@@ -26,13 +26,20 @@ enum DragMode {
 }
 
 pub fn draw(ui: &mut Ui, st: &mut StudioState) {
+    ui.set_max_width(ui.available_width());
     let p = kit::palette(ui.ctx());
     let avail = ui.available_rect_before_wrap();
+    let header_w = if avail.width() < 520.0 {
+        206.0
+    } else {
+        HEADER_W
+    }
+    .min((avail.width() * 0.54).max(168.0));
 
     let top_rect = Rect::from_min_size(avail.min, Vec2::new(avail.width(), RULER_H));
-    let left_top = Rect::from_min_size(top_rect.min, Vec2::new(HEADER_W, RULER_H));
+    let left_top = Rect::from_min_size(top_rect.min, Vec2::new(header_w, RULER_H));
     let right_top = Rect::from_min_max(
-        Pos2::new(top_rect.left() + HEADER_W, top_rect.top()),
+        Pos2::new(top_rect.left() + header_w, top_rect.top()),
         top_rect.right_bottom(),
     );
 
@@ -50,6 +57,7 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
             .max_rect(left_top.shrink2(Vec2::new(6.0, 2.0)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
+    left_top_ui.set_clip_rect(left_top_ui.clip_rect().intersect(left_top));
     draw_track_toolbar(&mut left_top_ui, st, &p);
 
     ui.painter().rect_filled(right_top, CornerRadius::ZERO, p.header_bg);
@@ -64,9 +72,9 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
         Pos2::new(avail.left(), top_rect.bottom()),
         Vec2::new(avail.width(), MARKER_H),
     );
-    let left_marker = Rect::from_min_size(marker_row_rect.min, Vec2::new(HEADER_W, MARKER_H));
+    let left_marker = Rect::from_min_size(marker_row_rect.min, Vec2::new(header_w, MARKER_H));
     let right_marker = Rect::from_min_max(
-        Pos2::new(marker_row_rect.left() + HEADER_W, marker_row_rect.top()),
+        Pos2::new(marker_row_rect.left() + header_w, marker_row_rect.top()),
         marker_row_rect.right_bottom(),
     );
     ui.painter().rect_filled(left_marker, CornerRadius::ZERO, p.sidebar_bg);
@@ -83,6 +91,7 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
             .max_rect(left_marker.shrink2(Vec2::new(8.0, 2.0)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
+    left_m_ui.set_clip_rect(left_m_ui.clip_rect().intersect(left_marker));
     left_m_ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
     left_m_ui.spacing_mut().interact_size.y = 20.0;
     left_m_ui.label(RichText::new("Sections").small().color(p.muted));
@@ -161,7 +170,7 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
 
                 let (headers_rect, _) =
-                    ui.allocate_exact_size(Vec2::new(HEADER_W, total_h), Sense::hover());
+                    ui.allocate_exact_size(Vec2::new(header_w, total_h), Sense::hover());
                 ui.painter().rect_filled(headers_rect, CornerRadius::ZERO, p.sidebar_bg);
                 ui.painter().line_segment(
                     [headers_rect.right_top(), headers_rect.right_bottom()],
@@ -169,13 +178,15 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
                 );
                 draw_track_headers(ui, headers_rect, &track_tops, st, &p);
 
-                let lanes_avail_w = (body_rect.width() - HEADER_W).max(200.0);
-                let mut lanes_box = ui.new_child(
-                    egui::UiBuilder::new().max_rect(Rect::from_min_size(
-                        headers_rect.right_top(),
-                        Vec2::new(lanes_avail_w, total_h),
-                    )),
+                let lanes_avail_w = (body_rect.width() - header_w).max(24.0);
+                let lanes_box_rect = Rect::from_min_size(
+                    headers_rect.right_top(),
+                    Vec2::new(lanes_avail_w, total_h),
                 );
+                let mut lanes_box = ui.new_child(
+                    egui::UiBuilder::new().max_rect(lanes_box_rect),
+                );
+                lanes_box.set_clip_rect(lanes_box.clip_rect().intersect(lanes_box_rect));
                 let h_out = ScrollArea::horizontal()
                     .id_salt("timeline-hscroll")
                     .auto_shrink([false, false])
@@ -190,13 +201,22 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
 }
 
 fn draw_track_toolbar(ui: &mut Ui, st: &mut StudioState, p: &Palette) {
-    ui.spacing_mut().item_spacing.x = 4.0;
+    let compact = ui.available_width() < 192.0;
+    ui.spacing_mut().item_spacing.x = if compact { 2.0 } else { 4.0 };
+    if compact {
+        ui.spacing_mut().button_padding = Vec2::new(4.0, 2.0);
+    }
+    let track_lbl = if compact {
+        format!("{} Trk", icons::PLUS)
+    } else {
+        format!("{} Track", icons::PLUS)
+    };
     let add_btn = ui
         .add(
-            egui::Button::new(RichText::new(format!("{} Track", icons::PLUS)).size(12.0).strong())
+            egui::Button::new(RichText::new(track_lbl).size(if compact { 11.5 } else { 12.0 }).strong())
                 .fill(p.accent_bg)
                 .corner_radius(CornerRadius::same(7))
-                .min_size(Vec2::new(66.0, 22.0)),
+                .min_size(Vec2::new(if compact { 0.0 } else { 66.0 }, 22.0)),
         )
         .on_hover_text("Add a Drums, Instrument, or Audio track");
     egui::Popup::menu(&add_btn).show(|ui| {
@@ -229,9 +249,9 @@ fn draw_track_toolbar(ui: &mut Ui, st: &mut StudioState, p: &Palette) {
     };
     let snap_btn = ui
         .add(
-            egui::Button::new(RichText::new(format!("{} {snap_label}", icons::MAGNET)).size(11.5))
+            egui::Button::new(RichText::new(format!("{} {snap_label}", icons::MAGNET)).size(if compact { 11.0 } else { 11.5 }))
                 .corner_radius(CornerRadius::same(6))
-                .min_size(Vec2::new(48.0, 22.0)),
+                .min_size(Vec2::new(if compact { 0.0 } else { 48.0 }, 22.0)),
         )
         .on_hover_text("Grid snap size");
     egui::Popup::menu(&snap_btn).show(|ui| {
@@ -471,11 +491,12 @@ fn draw_track_headers(
                 .max_rect(inner)
                 .layout(egui::Layout::top_down(egui::Align::LEFT)),
         );
+        cell.set_clip_rect(cell.clip_rect().intersect(row_rect));
         cell.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
         cell.spacing_mut().interact_size.y = 16.0;
         cell.spacing_mut().slider_rail_height = 4.0;
         cell.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
-        cell.spacing_mut().slider_width = 104.0;
+        cell.spacing_mut().slider_width = (inner.width() - 98.0).clamp(48.0, 108.0);
 
         // Row 1: Icon + Name (bounded) + M/S/R/A pills
         let row1_h = 22.0;
@@ -678,10 +699,11 @@ fn draw_track_headers(
                     .max_rect(auto_rect.shrink2(Vec2::new(12.0, 6.0)))
                     .layout(egui::Layout::top_down(egui::Align::LEFT)),
             );
+            aui.set_clip_rect(aui.clip_rect().intersect(auto_rect));
             aui.horizontal(|ui| {
                 ui.label(RichText::new("Curve").small().color(p.muted));
                 egui::ComboBox::from_id_salt(("auto-param", tid))
-                    .width(96.0)
+                    .width((auto_rect.width() - 110.0).clamp(64.0, 96.0))
                     .selected_text(active_param.label())
                     .show_ui(ui, |ui| {
                         for param in AutomationParam::ALL {
@@ -701,10 +723,13 @@ fn draw_track_headers(
                     st.actions.push(AppAction::SyncAudio);
                 }
             });
-            aui.label(
-                RichText::new("Click lane to add points · Right-click to remove")
-                    .size(10.0)
-                    .color(p.muted),
+            aui.add(
+                egui::Label::new(
+                    RichText::new("Click lane to add points · Right-click to remove")
+                        .size(10.0)
+                        .color(p.muted),
+                )
+                .truncate(),
             );
         }
     }

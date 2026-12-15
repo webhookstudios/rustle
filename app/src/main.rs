@@ -149,12 +149,23 @@ fn main() -> eframe::Result {
         .map(PathBuf::from);
     let settings = Settings::load(&Settings::config_path());
 
+    let mut win_w = settings.width.max(960.0);
+    let mut win_h = settings.height.max(640.0);
+    if std::env::var_os("RUSTLE_SHOT").is_some()
+        && let Ok(sz) = std::env::var("RUSTLE_SHOT_SIZE")
+        && let Some((w, h)) = sz.split_once('x')
+        && let (Ok(w), Ok(h)) = (w.trim().parse::<f32>(), h.trim().parse::<f32>())
+    {
+        win_w = w.max(640.0);
+        win_h = h.max(480.0);
+    }
+
     #[allow(unused_mut)]
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Rustle")
         .with_app_id(app::APP_ID)
-        .with_inner_size([settings.width.max(960.0), settings.height.max(640.0)])
-        .with_min_inner_size([840.0, 560.0])
+        .with_inner_size([win_w, win_h])
+        .with_min_inner_size([640.0, 480.0])
         .with_drag_and_drop(true);
 
     #[cfg(not(target_os = "linux"))]

@@ -17,7 +17,7 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState, icon: Option<&egui::TextureHandle
     ScrollArea::vertical().show(ui, |ui| {
         ui.add_space(32.0);
         let avail = ui.available_width();
-        let col_w = (avail - 32.0).clamp(300.0, 980.0);
+        let col_w = (avail - 32.0).clamp(240.0, 980.0);
         let pad = ((avail - col_w) * 0.5).max(16.0);
 
         ui.horizontal(|ui| {
@@ -143,7 +143,7 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState, icon: Option<&egui::TextureHandle
                 ui.add_space(10.0);
                 if st.settings.recent_files.is_empty() {
                     kit::card(ui).inner_margin(Margin::same(18)).show(ui, |ui| {
-                        ui.set_width((col_w - 38.0).max(200.0));
+                        ui.set_width((col_w - 38.0).max(160.0));
                         ui.add(
                             egui::Label::new(
                                 RichText::new(

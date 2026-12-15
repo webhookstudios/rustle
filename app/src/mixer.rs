@@ -8,6 +8,7 @@ use crate::state::{AppAction, StudioState};
 use crate::theme_ext::{pill_toggle, track_color};
 
 pub fn draw(ui: &mut Ui, st: &mut StudioState) {
+    ui.set_max_width(ui.available_width());
     let p = kit::palette(ui.ctx());
     ui.add_space(6.0);
     ui.horizontal(|ui| {
@@ -33,7 +34,7 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
     let track_ids: Vec<u64> = st.song.tracks.iter().map(|t| t.id).collect();
     let peaks = st.engine.track_peaks.clone();
 
-    ScrollArea::horizontal()
+    ScrollArea::both()
         .id_salt("mixer-hscroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -335,9 +336,10 @@ pub fn draw(ui: &mut Ui, st: &mut StudioState) {
                             });
                         });
                         ui.add_space(4.0);
+                        ui.label(RichText::new("Fade Out").small().color(p.muted));
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 3.0;
-                            ui.label(RichText::new("Fade").small().color(p.muted));
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            ui.spacing_mut().button_padding = Vec2::new(4.0, 2.0);
                             let bpb = st.song.beats_per_bar();
                             for (lbl, bars) in [("Off", 0.0), ("1B", 1.0), ("2B", 2.0), ("4B", 4.0)] {
                                 let target = bars * bpb;

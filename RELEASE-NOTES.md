@@ -5,7 +5,7 @@
 - **Vocal Pitch Correction**: key- and scale-locked `Vocal Tune` slider in the Audio Clip editor that snaps sung/monophonic notes smoothly into the current song key across playback and export
 - **Live MIDI Arpeggiator & Expression**: tempo-synced chord arpeggiator (`Up`, `Down`, `Up/Down`, `Random`, `1/8`, `1/16`, `1/8T`, `1–2 Oct`) plus Sustain Pedal (`Tab` or MIDI CC64), Pitch Bend (`±2 st`), and Mod Wheel vibrato/brightness (`CC1`) across software & `.sf2` instruments
 - **Arrangement Sections & Master Fade-Out**: drag section pills horizontally or use the section menu to duplicate, reorder, and ripple-delete song sections together with their clips & automation, plus a smooth `Master Fade Out` (`Off / 1B / 2B / 4B`) in Mixer, Sound, and Ruler
-- **Clean mic picker, live recording waveform & Audio Clip polish**: deduplicated ALSA/PipeWire microphone entries so each physical input appears once, draws the live microphone waveform onto the timeline clip while recording, and refined Audio Clip slider handles and `Monitor` button wrapping
+- **Clean mic picker, live recording waveform & responsive UI polish**: deduplicated ALSA/PipeWire microphone entries so each physical input appears once, draws the live microphone waveform onto the timeline clip while recording, and adds flow-wrapped toolbars, resizable side panels, bounded clip/piano-roll drawers, and narrow-window header/control responsiveness
 
 # Rustle 1.3.1
 

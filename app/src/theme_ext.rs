@@ -1,6 +1,6 @@
 //! Sedge track colors, meters, pill toggles, and cross-platform shortcut formatting.
 
-use egui::{Color32, CornerRadius, FontId, Rect, Response, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Response, RichText, Sense, Stroke, Ui, Vec2};
 use sedge_kit::{self as kit, Palette};
 
 pub const TRACK_COLORS: [Color32; 8] = [
@@ -249,4 +249,96 @@ pub fn step_pad(
     }
     let _ = FontId::proportional(11.0);
     resp
+}
+
+/// Immediate-mode horizontal flow-wrap helper for keeping multi-widget groups
+/// together on the current row while space remains, wrapping onto new rows as needed.
+pub struct FlowWrap {
+    origin: Pos2,
+    avail_w: f32,
+    gap_x: f32,
+    gap_y: f32,
+    row_min_h: f32,
+    cursor_x: f32,
+    cursor_y: f32,
+    row_h: f32,
+}
+
+impl FlowWrap {
+    pub fn new(ui: &Ui, gap_x: f32, gap_y: f32, row_min_h: f32) -> Self {
+        let avail = ui.available_rect_before_wrap();
+        Self {
+            origin: avail.min,
+            avail_w: avail.width().max(60.0),
+            gap_x,
+            gap_y,
+            row_min_h,
+            cursor_x: 0.0,
+            cursor_y: 0.0,
+            row_h: 0.0,
+        }
+    }
+
+    pub fn item(
+        &mut self,
+        ui: &mut Ui,
+        id_salt: impl std::hash::Hash + std::fmt::Debug,
+        fallback_w: f32,
+        add_contents: impl FnOnce(&mut Ui),
+    ) {
+        let mem_id = ui.scope_id().with(&id_salt);
+        let est_w = ui
+            .ctx()
+            .data(|d| d.get_temp::<f32>(mem_id))
+            .unwrap_or(fallback_w);
+
+        if self.cursor_x > 0.0 && self.cursor_x + self.gap_x + est_w > self.avail_w {
+            self.cursor_x = 0.0;
+            self.cursor_y += self.row_h.max(self.row_min_h) + self.gap_y;
+            self.row_h = 0.0;
+        }
+
+        let x_rel = if self.cursor_x > 0.0 {
+            self.cursor_x + self.gap_x
+        } else {
+            0.0
+        };
+        let x = self.origin.x + x_rel;
+        let y = self.origin.y + self.cursor_y;
+
+        let mut child_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(&id_salt)
+                .max_rect(Rect::from_min_size(
+                    Pos2::new(x, y),
+                    Vec2::new((self.avail_w - x_rel).max(40.0), self.row_min_h),
+                ))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        child_ui.set_clip_rect(ui.clip_rect().intersect(Rect::from_min_max(
+            self.origin,
+            Pos2::new(self.origin.x + self.avail_w, ui.clip_rect().bottom()),
+        )));
+        add_contents(&mut child_ui);
+
+        let used = child_ui.min_rect().size();
+        let actual_w = used.x.ceil().max(1.0);
+        let actual_h = used.y.max(self.row_min_h);
+        if (actual_w - est_w).abs() > 2.0 {
+            ui.ctx().data_mut(|d| d.insert_temp(mem_id, actual_w));
+            ui.ctx().request_repaint();
+        }
+        self.cursor_x = (x - self.origin.x) + actual_w;
+        self.row_h = self.row_h.max(actual_h);
+    }
+
+    pub fn finish(self, ui: &mut Ui) -> f32 {
+        let total_h = if self.cursor_x > 0.0 || self.cursor_y > 0.0 {
+            self.cursor_y + self.row_h.max(self.row_min_h)
+        } else {
+            0.0
+        };
+        ui.allocate_space(Vec2::new(self.avail_w, total_h));
+        total_h
+    }
 }

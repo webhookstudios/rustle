@@ -86,24 +86,11 @@ impl RustleApp {
             project_path = Some(p);
         }
 
-        let selected_track_id = song.tracks.first().map(|t| t.id);
-        let selected_clip_id = song
+        let mut selected_track_id = song.tracks.first().map(|t| t.id);
+        let mut selected_clip_id = song
             .tracks
             .first()
             .and_then(|t| t.clips.first().map(|c| c.id));
-
-        let mut audio = AudioEngine::new(song.clone());
-        let input_devices = Vec::new();
-        if let Some(pref) = &settings.preferred_input_device {
-            let _ = audio.select_input_device(Some(pref));
-        }
-        audio.set_input_monitoring(settings.monitor_input);
-
-        let midi_devices = Vec::new();
-        if let Some(m_pref) = &settings.preferred_midi_device {
-            let _ = audio.select_midi_input(Some(m_pref));
-        }
-        let selected_midi_device = audio.selected_midi_input();
 
         let mut initial_screen = Screen::Home;
         let mut has_session = project_path.is_some();
@@ -131,9 +118,73 @@ impl RustleApp {
                     initial_screen = Screen::Editor;
                     has_session = true;
                 }
+                "audio" => {
+                    song = templates::build(TemplateId::AcousticSketch);
+                    let samples: Vec<f32> = (0..(44_100 * 2))
+                        .flat_map(|i| {
+                            let t = i as f32 / 44_100.0;
+                            let v = (t * 440.0 * std::f32::consts::TAU).sin() * 0.45 * (t * 2.0).sin().abs();
+                            [v, v]
+                        })
+                        .collect();
+                    let asset = AudioAsset::from_stereo("Vocal Take", 44_100, samples);
+                    let asset_id = asset.id;
+                    song.audio_pool.insert(asset_id, asset);
+                    if let Some(tr) = song.tracks.iter_mut().find(|t| t.kind == TrackKind::Audio) {
+                        let clip = Clip {
+                            id: rustle_core::model::next_id(),
+                            name: "Vocal Take".to_string(),
+                            start_beat: 0.0,
+                            length_beats: 4.0,
+                            loop_content: false,
+                            content: ClipContent::AudioClip {
+                                asset_id,
+                                trim_start_secs: 0.0,
+                                gain: 1.0,
+                                fade_in_secs: 0.02,
+                                fade_out_secs: 0.04,
+                                reversed: false,
+                                playback_rate: 1.0,
+                                pitch_semitones: 0.0,
+                                preserve_pitch: true,
+                                pitch_correction: 0.0,
+                            },
+                        };
+                        selected_track_id = Some(tr.id);
+                        selected_clip_id = Some(clip.id);
+                        tr.clips.push(clip);
+                    }
+                    settings.show_editor = true;
+                    settings.show_mixer = false;
+                    settings.show_keyboard = false;
+                    initial_screen = Screen::Editor;
+                    has_session = true;
+                }
+                "narrow-drums" => {
+                    settings.show_loops = true;
+                    settings.show_inspector = true;
+                    settings.show_editor = true;
+                    settings.show_mixer = false;
+                    settings.show_keyboard = false;
+                    initial_screen = Screen::Editor;
+                    has_session = true;
+                }
                 _ => {}
             }
         }
+
+        let mut audio = AudioEngine::new(song.clone());
+        let input_devices = Vec::new();
+        if let Some(pref) = &settings.preferred_input_device {
+            let _ = audio.select_input_device(Some(pref));
+        }
+        audio.set_input_monitoring(settings.monitor_input);
+
+        let midi_devices = Vec::new();
+        if let Some(m_pref) = &settings.preferred_midi_device {
+            let _ = audio.select_midi_input(Some(m_pref));
+        }
+        let selected_midi_device = audio.selected_midi_input();
         let (tx, rx) = channel();
         {
             let tx_dev = tx.clone();
@@ -240,7 +291,8 @@ impl RustleApp {
 
         // Top Header Bar
         egui::Panel::top("rustle-header")
-            .exact_size(52.0)
+            .resizable(false)
+            .min_size(48.0)
             .frame(
                 egui::Frame::new()
                     .fill(p.header_bg)
@@ -268,7 +320,10 @@ impl RustleApp {
             // Left Loop Browser
             if self.state.settings.show_loops {
                 egui::Panel::left("rustle-loops")
-                    .exact_size(264.0)
+                    .resizable(true)
+                    .default_size(256.0)
+                    .min_size(204.0)
+                    .max_size(340.0)
                     .frame(
                         egui::Frame::new()
                             .fill(p.sidebar_bg)
@@ -286,7 +341,10 @@ impl RustleApp {
             // Right Sound & Effects Inspector
             if self.state.settings.show_inspector {
                 egui::Panel::right("rustle-inspector")
-                    .exact_size(280.0)
+                    .resizable(true)
+                    .default_size(274.0)
+                    .min_size(226.0)
+                    .max_size(360.0)
                     .frame(
                         egui::Frame::new()
                             .fill(p.sidebar_bg)
@@ -304,7 +362,8 @@ impl RustleApp {
             // Bottom On-Screen Keyboard (if open)
             if self.state.settings.show_keyboard {
                 egui::Panel::bottom("rustle-keyboard")
-                    .exact_size(152.0)
+                    .resizable(false)
+                    .min_size(104.0)
                     .frame(
                         egui::Frame::new()
                             .fill(p.header_bg)
