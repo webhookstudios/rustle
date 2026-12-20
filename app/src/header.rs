@@ -500,20 +500,17 @@ fn main_menu(button: &egui::Response, st: &mut StudioState) {
     egui::Popup::menu(button)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
-            egui::CollapsingHeader::new(format!("{}  Theme & appearance", icons::PALETTE))
-                .default_open(false)
-                .show(ui, |ui| {
-                    if kit::theme_picker(
-                        ui,
-                        &mut st.settings.theme,
-                        &mut st.settings.scheme,
-                        &mut st.settings.accent,
-                    )
-                    .changed
-                    {
-                        st.settings.save(&st.settings_path);
-                    }
-                });
+            if kit::shared::theme_section(
+                ui,
+                &mut st.follower,
+                &mut st.settings.theme,
+                &mut st.settings.scheme,
+                &mut st.settings.accent,
+            )
+            .changed
+            {
+                st.settings.save(&st.settings_path);
+            }
         ui.separator();
         if ui
             .button(format!("{}  New from Template…", icons::FILE_PLUS))

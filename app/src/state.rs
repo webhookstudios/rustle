@@ -294,6 +294,8 @@ pub struct StudioState {
 
     pub engine: EngineSnapshot,
     pub actions: Vec<AppAction>,
+    /// Keeps Rustle in the shared Sedge look (webhookstudios/theme.json).
+    pub follower: sedge_kit::shared::Follower,
 }
 
 impl StudioState {

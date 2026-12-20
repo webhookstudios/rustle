@@ -74,7 +74,16 @@ impl RustleApp {
     pub fn new(cc: &eframe::CreationContext<'_>, initial_file: Option<PathBuf>) -> Self {
         kit::install_fonts(&cc.egui_ctx);
         let settings_path = Settings::config_path();
+        let existed = settings_path.exists();
         let mut settings = Settings::load(&settings_path);
+        let follower = kit::shared::Follower::new(
+            "io.github.webhookstudios.Rustle",
+            "Rustle",
+            &mut settings.theme,
+            &mut settings.scheme,
+            &mut settings.accent,
+            existed,
+        );
 
         let mut song = templates::build(TemplateId::MorningLoop);
         let mut project_path = None;
@@ -264,6 +273,7 @@ impl RustleApp {
             exporting: false,
             engine: audio.snapshot(),
             actions: Vec::new(),
+            follower,
         };
 
         Self {
@@ -416,6 +426,10 @@ impl RustleApp {
 
         dialogs::draw(&ctx, &mut self.state, self.icon.as_ref());
         self.toast_ui(&ctx);
+        let st = &mut self.state;
+        if kit::shared::overlays(&ctx, &mut st.follower, &mut st.settings.theme, &mut st.settings.scheme, &mut st.settings.accent).changed {
+            st.settings.save(&st.settings_path);
+        }
         self.apply_actions(&ctx);
         self.take_shot(&ctx);
     }
@@ -435,6 +449,10 @@ impl RustleApp {
     }
 
     fn frame_start(&mut self, ctx: &egui::Context) {
+        let st = &mut self.state;
+        if st.follower.poll(ctx, &mut st.settings.theme, &mut st.settings.scheme, &mut st.settings.accent) && self.shot.is_none() {
+            st.settings.save(&st.settings_path);
+        }
         let sys_dark = crate::desktop_dark()
             .unwrap_or_else(|| ctx.system_theme().map(|t| t == egui::Theme::Dark).unwrap_or(true));
         let look = (
