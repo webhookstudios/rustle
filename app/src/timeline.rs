@@ -213,7 +213,7 @@ fn draw_track_toolbar(ui: &mut Ui, st: &mut StudioState, p: &Palette) {
     };
     let add_btn = ui
         .add(
-            egui::Button::new(RichText::new(track_lbl).size(if compact { 11.5 } else { 12.0 }).strong())
+            egui::Button::new(RichText::new(track_lbl).size(if compact { 11.5 } else { 12.0 }).strong().color(p.accent_fg))
                 .fill(p.accent_bg)
                 .corner_radius(CornerRadius::same(7))
                 .min_size(Vec2::new(if compact { 0.0 } else { 66.0 }, 22.0)),
