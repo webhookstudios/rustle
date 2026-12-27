@@ -81,8 +81,12 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev
       - run: cargo test --workspace
       - run: ./build-deb.sh
+      - name: Wrap the .deb as an AppImage
+        run: sudo apt-get install -y squashfs-tools && packaging/appimage.sh dist/*.deb dist
       - run: sudo apt-get install -y ./dist/*.deb && rustle --self-check
       - uses: actions/upload-artifact@v4
         with:
           name: Rustle-linux
-          path: dist/*.deb
+          path: |
+            dist/*.deb
+            dist/*.AppImage
