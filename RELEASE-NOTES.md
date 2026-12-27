@@ -1,4 +1,6 @@
-# Rustle 1.4.2
+# Rustle 1.4.3
+
+- **New: AppImage for Linux.** One file that runs without installing.
 
 - **Easier to read in light themes:** the words on selected buttons and in text boxes now stand out.
 
@@ -6,9 +8,9 @@
 
 | System | File |
 | --- | --- |
-| Linux (Ubuntu 22.04 or newer) | `rustle_1.4.2_amd64.deb` |
-| Windows 10 and 11 | `Rustle-1.4.2-windows-setup.exe`, or the portable `.zip` |
-| Mac | `Rustle-1.4.2-macos-universal.dmg` |
+| Linux (Ubuntu 22.04 or newer) | `rustle_1.4.3_amd64.deb`, or `Rustle-1.4.3-linux-x86_64.AppImage` |
+| Windows 10 and 11 | `Rustle-1.4.3-windows-setup.exe`, or the portable `.zip` |
+| Mac | `Rustle-1.4.3-macos-universal.dmg` |
 
 The Windows and Mac files aren't signed with a paid certificate. On Windows choose **More info**, then **Run anyway**. On a Mac, open the app once, then choose **Open Anyway** under System Settings › Privacy & Security.
 
